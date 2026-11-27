@@ -12,6 +12,8 @@ export class Crate extends Phaser.Physics.Arcade.Sprite {
     this.hasKey = hasKey;
     this.broken = false;
     this.lastSparkleTime = 0;
+    this.tileX = Math.floor(x / 40);
+    this.tileY = Math.floor(y / 40);
 
     scene.add.existing(this);
     scene.physics.add.existing(this, true); // Static body so entities can stand on it
@@ -49,13 +51,18 @@ export class Crate extends Phaser.Physics.Arcade.Sprite {
     if (this.broken) return;
     this.broken = true;
 
+    if (this.scene.setTile) {
+      this.scene.setTile(this.tileX, this.tileY, 0);
+    }
+
     audio.playSfx('break');
     this.scene.fx.shake(0.008, 120);
     this.scene.fx.burst(this.x, this.y, 16, [0x8a5a32, 0x5a3a1e, 0xc49a6c], 240, 600, 700);
 
     // Score
     if (this.scene.hero) {
-      this.scene.hero.score += 20;
+      if (this.scene.hero.addScore) this.scene.hero.addScore(20);
+      else this.scene.hero.score += 20;
     }
 
     // Drop loot

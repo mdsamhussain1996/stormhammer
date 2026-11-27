@@ -21,19 +21,36 @@ export class TreantBoss extends Phaser.Physics.Arcade.Sprite {
     this.actionTimer = 2.0;
     this.actionState = 'idle'; // 'idle', 'telegraph', 'attack'
     this.hurtTimer = 0;
+    this.freezeTimer = 0;
+    this.burnTimer = 0;
+    this.burnTickAcc = 0;
+    this.baseTint = 0x4a7a3a;
 
     scene.add.existing(this);
     scene.physics.add.existing(this);
 
-    this.body.setSize(54, 58);
-    this.body.setOffset(5, 4);
+    this.body.setSize(52, 64);
+    this.body.setOffset(22, 22);
     this.setScale(1.35); // Imposing boss size
-    this.setTint(0x4a7a3a); // Forest moss-wood tint
+    this.setTint(this.baseTint); // Forest moss-wood tint
     this.setDepth(22);
 
     // Root spike graphics
     this.spikeGraphics = scene.add.graphics().setDepth(23);
     this.isEngaged = false;
+  }
+
+  freeze(duration = 1.8) {
+    if (this.isDead) return;
+    this.freezeTimer = Math.min(duration, 1.5);
+    this.setTint(0xaef2ff);
+  }
+
+  burn(duration = 3.0) {
+    if (this.isDead) return;
+    this.burnTimer = duration;
+    this.burnTickAcc = 0;
+    this.setTint(0xff7722);
   }
 
   update(time, delta, hero) {
@@ -54,11 +71,31 @@ export class TreantBoss extends Phaser.Physics.Arcade.Sprite {
 
     if (this.hp <= 6 && this.phase === 1) {
       this.phase = 2;
-      this.setTint(0x8a5a2a);
+      this.baseTint = 0x8a5a2a;
+      this.setTint(this.baseTint);
       this.scene.fx.shake(0.015, 400);
       audio.playSfx('power');
       const hud = this.scene.scene.get('HUDScene');
       hud?.showToast('Thornback Treant enrages! Ground trembles!');
+    }
+
+    if (this.freezeTimer > 0) {
+      this.freezeTimer -= dt;
+      this.setVelocityX(0);
+      if (this.freezeTimer <= 0) this.setTint(this.baseTint);
+      return;
+    }
+
+    if (this.burnTimer > 0) {
+      this.burnTimer -= dt;
+      this.burnTickAcc += dt;
+      if (this.burnTickAcc >= 0.5) {
+        this.burnTickAcc = 0;
+        this.takeDamage(0.4, this.x);
+        if (this.isDead || !this.active || !this.scene) return;
+        this.scene.fx.burst(this.x, this.y, 2, [0xff5500, 0xf2c14e], 40, 120, 0);
+      }
+      if (this.burnTimer <= 0 && this.active) this.setTint(this.baseTint);
     }
 
     if (this.hurtTimer > 0) {
@@ -73,26 +110,48 @@ export class TreantBoss extends Phaser.Physics.Arcade.Sprite {
     this.actionTimer -= dt;
 
     if (this.actionState === 'idle') {
+      this.anims.play('brute_anim_walk', true);
       this.setVelocityX(this.facing * (this.phase === 2 ? 70 : 45));
 
       if (this.actionTimer <= 0) {
         this.actionState = 'telegraph';
-        this.actionTimer = this.phase === 2 ? 0.45 : 0.7; // Telegraph ground cracks
+        this.actionTimer = this.phase === 2 ? 0.5 : 0.7; // Telegraph ground cracks
         this.setVelocityX(0);
 
-        // Telegraph cracks on the ground near hero
+        // Snap telegraphY to ground/platform below hero
+        const tx = Math.floor(hero.x / 40);
+        const startRow = Math.max(0, Math.floor(hero.body.bottom / 40));
+        let groundRow = 12;
+        for (let r = startRow; r <= 12; r++) {
+          if (this.scene.isSolidTile?.(tx, r) || this.scene.isPlatformTile?.(tx, r)) {
+            groundRow = r;
+            break;
+          }
+        }
         this.telegraphX = hero.x;
-        this.telegraphY = hero.y + 20;
+        this.telegraphY = groundRow * 40;
+
         this.spikeGraphics.clear();
-        this.spikeGraphics.lineStyle(2, 0xd4a040, 0.9);
-        this.spikeGraphics.beginPath();
-        this.spikeGraphics.moveTo(this.telegraphX - 30, this.telegraphY);
-        this.spikeGraphics.lineTo(this.telegraphX + 30, this.telegraphY);
-        this.spikeGraphics.strokePath();
+        this.spikeGraphics.fillStyle(0xd4a040, 0.25);
+        this.spikeGraphics.fillRect(this.telegraphX - 38, this.telegraphY - 12, 76, 12);
+        this.spikeGraphics.lineStyle(2.5, 0xff5a3a, 0.95);
+        this.spikeGraphics.strokeRect(this.telegraphX - 38, this.telegraphY - 12, 76, 12);
 
         this.scene.fx.shake(0.006, 200);
       }
     } else if (this.actionState === 'telegraph') {
+      this.anims.play('brute_anim_windup', true);
+      // Pulsing filled danger zone
+      const pulse = 0.2 + 0.25 * Math.sin(time / 60);
+      this.spikeGraphics.clear();
+      this.spikeGraphics.fillStyle(0xff5a3a, pulse);
+      this.spikeGraphics.fillRect(this.telegraphX - 38, this.telegraphY - 16, 76, 16);
+      this.spikeGraphics.lineStyle(2.5, 0xf2c14e, 0.95);
+      this.spikeGraphics.beginPath();
+      this.spikeGraphics.moveTo(this.telegraphX - 38, this.telegraphY);
+      this.spikeGraphics.lineTo(this.telegraphX + 38, this.telegraphY);
+      this.spikeGraphics.strokePath();
+
       if (this.actionTimer <= 0) {
         // Erupt root spikes!
         this.actionState = 'attack';
@@ -100,6 +159,7 @@ export class TreantBoss extends Phaser.Physics.Arcade.Sprite {
         this.eruptSpikes();
       }
     } else if (this.actionState === 'attack') {
+      this.anims.play('brute_anim_charge', true);
       if (this.actionTimer <= 0) {
         this.actionState = 'idle';
         this.actionTimer = this.phase === 2 ? 1.6 : 2.5;
@@ -155,7 +215,9 @@ export class TreantBoss extends Phaser.Physics.Arcade.Sprite {
 
     if (this.scene.hero) {
       this.scene.hero.kills += 1;
-      this.scene.hero.score += 500;
+      this.scene.hero.addFury?.(2);
+      if (this.scene.hero.addScore) this.scene.hero.addScore(500);
+      else this.scene.hero.score += 500;
     }
 
     audio.playSfx('die');
@@ -175,7 +237,10 @@ export class TreantBoss extends Phaser.Physics.Arcade.Sprite {
     this.scene.pickupsGroup.add(new Pickup(this.scene, this.x + 20, this.y, 'storm'));
 
     const hud = this.scene.scene.get('HUDScene');
-    hud?.showToast('Thornback Treant Defeated! The way to the gate is open!');
+    const msg = this.scene.hero?.hasKey
+      ? 'Thornback Treant Defeated! The Gate is unsealed!'
+      : 'Thornback Treant Defeated! Find the Key in a crate to open the Gate!';
+    hud?.showToast(msg);
 
     this.destroy();
   }

@@ -2,7 +2,7 @@ import { audio } from '../systems/Audio.js';
 
 /**
  * VictoryScene
- * Triumphant end game screen after beating all three realms.
+ * Triumphant end game screen after beating all five realms.
  */
 export class VictoryScene extends Phaser.Scene {
   constructor() {
@@ -13,6 +13,7 @@ export class VictoryScene extends Phaser.Scene {
     this.coins = data.coins || 0;
     this.kills = data.kills || 0;
     this.score = data.score || 0;
+    this._transitioning = false;
   }
 
   create() {
@@ -35,7 +36,7 @@ export class VictoryScene extends Phaser.Scene {
     card.lineStyle(2, 0xf2c14e, 0.8);
     card.strokeRoundedRect(W / 2 - cardW / 2, H / 2 - cardH / 2, cardW, cardH, 12);
 
-    this.add.text(W / 2, H / 2 - 140, 'ALL THREE REALMS BREACHED', {
+    this.add.text(W / 2, H / 2 - 140, 'ALL FIVE REALMS BREACHED', {
       fontFamily: "'Alegreya Sans SC', sans-serif",
       fontSize: '14px',
       color: '#f2c14e',
@@ -108,13 +109,17 @@ export class VictoryScene extends Phaser.Scene {
       fontStyle: 'bold'
     }).setOrigin(0.5);
 
-    const hit = this.add.rectangle(W / 2, btnY, btnW, btnH).setInteractive({ useHandCursor: true });
-    hit.on('pointerdown', () => {
+    const playAgain = () => {
+      if (this._transitioning) return;
+      this._transitioning = true;
       audio.stopBgm();
       this.scene.start('TitleScene');
-    });
+    };
 
-    this.input.keyboard.on('keydown-ENTER', () => hit.emit('pointerdown'));
-    this.input.keyboard.on('keydown-SPACE', () => hit.emit('pointerdown'));
+    const hit = this.add.rectangle(W / 2, btnY, btnW, btnH).setInteractive({ useHandCursor: true });
+    hit.on('pointerdown', playAgain);
+
+    this.input.keyboard.once('keydown-ENTER', playAgain);
+    this.input.keyboard.once('keydown-SPACE', playAgain);
   }
 }

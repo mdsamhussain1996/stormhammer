@@ -409,6 +409,32 @@ export class PreloadScene extends Phaser.Scene {
       ctx.fill();
       this.textures.addCanvas('proj_fireball', c);
     }
+
+    // Arrow projectile (painted wooden shaft, steel tip, feather fletching)
+    {
+      const c = this.createCanvas(24, 10);
+      const ctx = c.getContext('2d');
+      // Feather fletching
+      ctx.fillStyle = '#e8e2d0';
+      ctx.beginPath();
+      ctx.moveTo(2, 2);
+      ctx.lineTo(7, 5);
+      ctx.lineTo(2, 8);
+      ctx.closePath();
+      ctx.fill();
+      // Wooden shaft
+      ctx.fillStyle = '#7a4f2b';
+      ctx.fillRect(4, 4, 14, 2);
+      // Steel arrowhead
+      ctx.fillStyle = '#cfd8e4';
+      ctx.beginPath();
+      ctx.moveTo(16, 1);
+      ctx.lineTo(23, 5);
+      ctx.lineTo(16, 9);
+      ctx.closePath();
+      ctx.fill();
+      this.textures.addCanvas('proj_arrow', c);
+    }
   }
 
   // --- Tileset & Object Textures ---
@@ -806,6 +832,49 @@ export class PreloadScene extends Phaser.Scene {
       ctx.fillRect(TS - 7, 3, 3, 14);
       this.textures.addCanvas('tile_plat', c);
     }
+
+    // 6b. Solid carved castle block (used by CrackedBlock)
+    {
+      const c = this.createCanvas(TS, TS);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = '#252c36';
+      ctx.fillRect(0, 0, TS, TS);
+      ctx.fillStyle = '#4a5568';
+      ctx.fillRect(2, 2, TS - 4, TS - 4);
+      ctx.fillStyle = '#718096';
+      ctx.fillRect(2, 2, TS - 4, 3);
+      ctx.strokeStyle = '#121620';
+      ctx.lineWidth = 2.5;
+      ctx.strokeRect(1, 1, TS - 2, TS - 2);
+      this.textures.addCanvas('tile_castle_block', c);
+    }
+
+    // 6c. Themed Moving / Crumbling Plank Textures (80x16)
+    const plankThemes = [
+      { key: 'tile_forest_plank', base: '#6e4928', top: '#4e8a38', trim: '#22140a' },
+      { key: 'tile_castle_plank', base: '#3d4c46', top: '#688676', trim: '#141e18' },
+      { key: 'tile_fortress_plank', base: '#4a3036', top: '#ff7a3d', trim: '#160c0e' },
+      { key: 'tile_frost_plank', base: '#2b587a', top: '#eef8ff', trim: '#0a1622' },
+      { key: 'tile_storm_plank', base: '#564228', top: '#7fd4ff', trim: '#181224' }
+    ];
+    plankThemes.forEach(pt => {
+      const c = this.createCanvas(80, 16);
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = pt.base;
+      ctx.beginPath();
+      ctx.roundRect(1, 1, 78, 14, 4);
+      ctx.fill();
+      ctx.fillStyle = pt.top;
+      ctx.fillRect(3, 2, 74, 3);
+      ctx.strokeStyle = pt.trim;
+      ctx.lineWidth = 2;
+      ctx.strokeRect(1, 1, 78, 14);
+      // Rivets
+      ctx.fillStyle = '#cfd8e4';
+      ctx.fillRect(6, 6, 3, 4);
+      ctx.fillRect(71, 6, 3, 4);
+      this.textures.addCanvas(pt.key, c);
+    });
 
     // 5. Spikes
     {

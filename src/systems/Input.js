@@ -347,6 +347,13 @@ export class InputSystem {
     return keyThrow || touchThrow || padThrow;
   }
 
+  consumeThrowJustPressed() {
+    this.touchState.throwJustPressed = false;
+    this.consumePadJustDown(1);
+    Phaser.Input.Keyboard.JustDown(this.keys.k);
+    Phaser.Input.Keyboard.JustDown(this.keys.x);
+  }
+
   isThrowHeld() {
     const pad = this.getGamepad();
     const padThrow = pad && pad.buttons && pad.buttons[1] && pad.buttons[1].value > 0.1;
@@ -408,8 +415,15 @@ export class InputSystem {
   }
 
   destroy() {
-    if (this._preUpdate) this.scene.events.off('preupdate', this._preUpdate);
-    if (this._onScaleResize) this.scene.scale.off('resize', this._onScaleResize);
+    if (this._preUpdate) {
+      this.scene.events.off('preupdate', this._preUpdate);
+      this._preUpdate = null;
+    }
+    if (this._onScaleResize) {
+      this.scene.scale.off('resize', this._onScaleResize);
+      this._onScaleResize = null;
+    }
+    this._pollTouch = null;
     window.removeEventListener('keydown', this._onKeyDown);
     window.removeEventListener('keyup', this._onKeyUp);
     window.removeEventListener('blur', this._onBlur);
@@ -417,5 +431,6 @@ export class InputSystem {
     window.removeEventListener('touchstart', this._onTouchForTouchToggle);
     this.touchButtons.forEach(btn => btn.destroy());
     this.touchButtons = [];
+    this.touchZones = [];
   }
 }

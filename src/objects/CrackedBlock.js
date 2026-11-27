@@ -11,13 +11,16 @@ export class CrackedBlock extends Phaser.Physics.Arcade.Sprite {
     // Generate or use a distinct cracked stone texture
     super(scene, x, y, 'tile_castle_block');
     this.scene = scene;
-    this.reward = reward; // 'coin', 'heart', 'storm'
+    this.reward = reward; // 'coin', 'heart', 'storm', 'shield'
     this.broken = false;
+    this.tileX = Math.floor(x / 40);
+    this.tileY = Math.floor(y / 40);
 
     scene.add.existing(this);
     scene.physics.add.existing(this, true); // Static body
 
     this.setDisplaySize(40, 40);
+    this.refreshBody();
     this.setTint(0x8a929e);
     this.setDepth(15);
 
@@ -48,6 +51,10 @@ export class CrackedBlock extends Phaser.Physics.Arcade.Sprite {
     if (this.broken) return;
     this.broken = true;
 
+    if (this.scene.setTile) {
+      this.scene.setTile(this.tileX, this.tileY, 0);
+    }
+
     if (this.crackGfx) this.crackGfx.destroy();
     if (this.glint) this.glint.destroy();
 
@@ -60,6 +67,8 @@ export class CrackedBlock extends Phaser.Physics.Arcade.Sprite {
       this.scene.pickupsGroup.add(new Pickup(this.scene, this.x, this.y - 10, 'heart'));
     } else if (this.reward === 'storm') {
       this.scene.pickupsGroup.add(new Pickup(this.scene, this.x, this.y - 10, 'storm'));
+    } else if (this.reward === 'shield') {
+      this.scene.pickupsGroup.add(new Pickup(this.scene, this.x, this.y - 10, 'shield'));
     } else {
       for (let i = 0; i < 3; i++) {
         this.scene.pickupsGroup.add(new Pickup(this.scene, this.x + (i - 1) * 12, this.y - 8, 'coin'));

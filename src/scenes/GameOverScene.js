@@ -15,7 +15,10 @@ export class GameOverScene extends Phaser.Scene {
     this.realmName = data.name || '';
     this.coins = data.coins || 0;
     this.score = data.score || 0;
+    this.kills = data.kills || 0;
     this.hasWingBoots = !!data.hasWingBoots;
+    this.died = data.died !== undefined ? !!data.died : true;
+    this._transitioning = false;
   }
 
   create() {
@@ -74,8 +77,9 @@ export class GameOverScene extends Phaser.Scene {
       fontStyle: 'bold'
     }).setOrigin(0.5);
 
-    const hit = this.add.rectangle(W / 2, btnY, btnW, btnH).setInteractive({ useHandCursor: true });
-    hit.on('pointerdown', () => {
+    const riseAgain = () => {
+      if (this._transitioning) return;
+      this._transitioning = true;
       audio.playSfx('catch');
       this.scene.start('GameScene', {
         realm: this.realm,
@@ -83,10 +87,15 @@ export class GameOverScene extends Phaser.Scene {
           hp: 3,
           coins: this.coins,
           score: this.score,
-          hasWingBoots: this.hasWingBoots
+          kills: this.kills,
+          hasWingBoots: this.hasWingBoots,
+          died: true
         }
       });
-    });
+    };
+
+    const hit = this.add.rectangle(W / 2, btnY, btnW, btnH).setInteractive({ useHandCursor: true });
+    hit.on('pointerdown', riseAgain);
 
     // Main Menu secondary button
     const menuTxt = this.add.text(W / 2, H / 2 + 124, 'Return to Title Menu', {
@@ -96,11 +105,13 @@ export class GameOverScene extends Phaser.Scene {
     }).setOrigin(0.5).setInteractive({ useHandCursor: true });
 
     menuTxt.on('pointerdown', () => {
+      if (this._transitioning) return;
+      this._transitioning = true;
       audio.stopBgm();
       this.scene.start('TitleScene');
     });
 
-    this.input.keyboard.on('keydown-ENTER', () => hit.emit('pointerdown'));
-    this.input.keyboard.on('keydown-SPACE', () => hit.emit('pointerdown'));
+    this.input.keyboard.once('keydown-ENTER', riseAgain);
+    this.input.keyboard.once('keydown-SPACE', riseAgain);
   }
 }

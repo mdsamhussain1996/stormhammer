@@ -13,8 +13,12 @@ export class PauseScene extends Phaser.Scene {
     const W = this.scale.width;
     const H = this.scale.height;
 
-    // Duck BGM during pause
+    // Duck BGM during pause & always restore on shutdown
     audio.duckBgm(true);
+    this.isTransitioning = false;
+    this.events.once('shutdown', () => {
+      audio.duckBgm(false);
+    });
 
     // Dark backdrop overlay
     const overlay = this.add.graphics();
@@ -54,16 +58,23 @@ export class PauseScene extends Phaser.Scene {
 
     // 2. Restart Level Button
     this.createButton(W / 2, btnY + 54, 'Restart Realm', 0x242c38, '#ece6d6', () => {
+      if (this.isTransitioning) return;
+      this.isTransitioning = true;
+      audio.duckBgm(false);
       const gameScene = this.scene.get('GameScene');
       const realm = gameScene ? gameScene.currentRealm : 1;
+      const playerState = gameScene?.inheritedPlayerState || null;
       this.scene.stop('HUDScene');
       this.scene.stop('GameScene');
-      this.scene.start('GameScene', { realm });
+      this.scene.start('GameScene', { realm, playerState });
       this.scene.stop();
     });
 
     // 3. Main Menu Button
     this.createButton(W / 2, btnY + 108, 'Quit to Menu', 0x242c38, '#ece6d6', () => {
+      if (this.isTransitioning) return;
+      this.isTransitioning = true;
+      audio.duckBgm(false);
       audio.stopBgm();
       this.scene.stop('HUDScene');
       this.scene.stop('GameScene');
@@ -81,12 +92,14 @@ export class PauseScene extends Phaser.Scene {
       window.open('https://mdsamhussain1996.github.io/', '_blank');
     });
 
-    // Keyboard resume shortcuts
-    this.input.keyboard.on('keydown-P', () => this.resumeGame());
-    this.input.keyboard.on('keydown-ESC', () => this.resumeGame());
+    // Keyboard resume shortcuts (one-shot guarded)
+    this.input.keyboard.once('keydown-P', () => this.resumeGame());
+    this.input.keyboard.once('keydown-ESC', () => this.resumeGame());
   }
 
   resumeGame() {
+    if (this.isTransitioning) return;
+    this.isTransitioning = true;
     audio.duckBgm(false);
     this.scene.resume('GameScene');
     this.scene.resume('HUDScene');
@@ -104,7 +117,7 @@ export class PauseScene extends Phaser.Scene {
     const txt = this.add.text(x, y, text, {
       fontFamily: "'Alegreya Sans SC', sans-serif",
       fontSize: '18px',
-      color: typeof textColor === 'number' ? `#${textColor.toString(16)}` : textColor,
+      color: typeof textColor === 'number' ? `#${textColor.toString(16).padStart(6, '0')}` : textColor,
       fontStyle: 'bold'
     }).setOrigin(0.5);
 

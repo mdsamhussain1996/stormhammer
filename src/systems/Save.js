@@ -13,17 +13,33 @@ export class SaveSystem {
     COINS: 'stormhammer_total_coins'
   };
 
-  static getUpgrades() {
+  static _parseObj(raw) {
+    if (!raw) return {};
     try {
-      const raw = localStorage.getItem(this.KEYS.UPGRADES);
-      return raw ? JSON.parse(raw) : {
-        maxHp: 0,        // +1 max heart
-        hammerDamage: 0, // +1 damage
-        throwRange: 0,   // +60px throw range
-        stormDuration: 0 // +4s storm duration
+      const parsed = JSON.parse(raw);
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (e) {
+      return {};
+    }
+  }
+
+  static getUpgrades() {
+    const defaults = {
+      maxHp: 0,        // +1 max heart
+      hammerDamage: 0, // +1 damage
+      throwRange: 0,   // +60px throw range
+      stormDuration: 0 // +4s storm duration
+    };
+    try {
+      const parsed = this._parseObj(localStorage.getItem(this.KEYS.UPGRADES));
+      return {
+        maxHp: Number.isFinite(parsed.maxHp) ? parsed.maxHp : 0,
+        hammerDamage: Number.isFinite(parsed.hammerDamage) ? parsed.hammerDamage : 0,
+        throwRange: Number.isFinite(parsed.throwRange) ? parsed.throwRange : 0,
+        stormDuration: Number.isFinite(parsed.stormDuration) ? parsed.stormDuration : 0
       };
     } catch (e) {
-      return { maxHp: 0, hammerDamage: 0, throwRange: 0, stormDuration: 0 };
+      return defaults;
     }
   }
 
@@ -36,7 +52,8 @@ export class SaveSystem {
   static getTotalCoins() {
     try {
       const val = localStorage.getItem(this.KEYS.COINS);
-      return val ? parseInt(val, 10) : 0;
+      const parsed = val ? parseInt(val, 10) : 0;
+      return Number.isFinite(parsed) ? Math.max(0, parsed) : 0;
     } catch (e) {
       return 0;
     }
@@ -45,7 +62,8 @@ export class SaveSystem {
   static addTotalCoins(amount) {
     try {
       const current = this.getTotalCoins();
-      const next = Math.max(0, current + amount);
+      const safeAdd = Number.isFinite(amount) ? amount : 0;
+      const next = Math.max(0, current + safeAdd);
       localStorage.setItem(this.KEYS.COINS, next.toString());
       return next;
     } catch (e) {
@@ -55,8 +73,7 @@ export class SaveSystem {
 
   static getRealmStars(realm) {
     try {
-      const raw = localStorage.getItem(this.KEYS.STARS);
-      const allStars = raw ? JSON.parse(raw) : {};
+      const allStars = this._parseObj(localStorage.getItem(this.KEYS.STARS));
       return allStars[realm] || { stars: 0, foundKey: false, allSecrets: false, noDeaths: false };
     } catch (e) {
       return { stars: 0, foundKey: false, allSecrets: false, noDeaths: false };
@@ -65,22 +82,23 @@ export class SaveSystem {
 
   static setRealmStars(realm, starData) {
     try {
-      const raw = localStorage.getItem(this.KEYS.STARS);
-      const allStars = raw ? JSON.parse(raw) : {};
-      const current = allStars[realm] || { stars: 0 };
-      const starsEarned = (starData.foundKey ? 1 : 0) + (starData.allSecrets ? 1 : 0) + (starData.noDeaths ? 1 : 0);
-      if (starsEarned >= (current.stars || 0)) {
-        allStars[realm] = { ...starData, stars: starsEarned };
-        localStorage.setItem(this.KEYS.STARS, JSON.stringify(allStars));
-      }
+      const allStars = this._parseObj(localStorage.getItem(this.KEYS.STARS));
+      const current = allStars[realm] || { stars: 0, foundKey: false, allSecrets: false, noDeaths: false };
+      const merged = {
+        foundKey: Boolean(current.foundKey || starData?.foundKey),
+        allSecrets: Boolean(current.allSecrets || starData?.allSecrets),
+        noDeaths: Boolean(current.noDeaths || starData?.noDeaths)
+      };
+      merged.stars = (merged.foundKey ? 1 : 0) + (merged.allSecrets ? 1 : 0) + (merged.noDeaths ? 1 : 0);
+      allStars[realm] = merged;
+      localStorage.setItem(this.KEYS.STARS, JSON.stringify(allStars));
     } catch (e) {}
   }
 
   static getBestTime(realm) {
     try {
-      const raw = localStorage.getItem(this.KEYS.BEST_TIMES);
-      const times = raw ? JSON.parse(raw) : {};
-      return times[realm] || 0;
+      const times = this._parseObj(localStorage.getItem(this.KEYS.BEST_TIMES));
+      return Number.isFinite(times[realm]) ? times[realm] : 0;
     } catch (e) {
       return 0;
     }
@@ -88,19 +106,25 @@ export class SaveSystem {
 
   static recordTime(realm, seconds) {
     try {
-      const raw = localStorage.getItem(this.KEYS.BEST_TIMES);
-      const times = raw ? JSON.parse(raw) : {};
+      if (!Number.isFinite(seconds) || seconds <= 0) return false;
+      const times = this._parseObj(localStorage.getItem(this.KEYS.BEST_TIMES));
       if (!times[realm] || seconds < times[realm]) {
         times[realm] = seconds;
         localStorage.setItem(this.KEYS.BEST_TIMES, JSON.stringify(times));
+        return true;
       }
-    } catch (e) {}
+      return false;
+    } catch (e) {
+      return false;
+    }
   }
 
   static getHighestRealm() {
     try {
       const val = localStorage.getItem(this.KEYS.HIGHEST_REALM);
-      return val ? parseInt(val, 10) : 1;
+      const parsed = val ? parseInt(val, 10) : 1;
+      if (!Number.isFinite(parsed)) return 1;
+      return Math.min(5, Math.max(1, parsed));
     } catch (e) {
       return 1;
     }
@@ -108,18 +132,18 @@ export class SaveSystem {
 
   static setHighestRealm(realm) {
     try {
+      const clamped = Math.min(5, Math.max(1, Number.isFinite(realm) ? realm : 1));
       const current = this.getHighestRealm();
-      if (realm > current) {
-        localStorage.setItem(this.KEYS.HIGHEST_REALM, realm.toString());
+      if (clamped > current) {
+        localStorage.setItem(this.KEYS.HIGHEST_REALM, clamped.toString());
       }
     } catch (e) {}
   }
 
   static getBestScore(realm) {
     try {
-      const raw = localStorage.getItem(this.KEYS.BEST_SCORES);
-      const scores = raw ? JSON.parse(raw) : {};
-      return scores[realm] || 0;
+      const scores = this._parseObj(localStorage.getItem(this.KEYS.BEST_SCORES));
+      return Number.isFinite(scores[realm]) ? scores[realm] : 0;
     } catch (e) {
       return 0;
     }
@@ -127,8 +151,8 @@ export class SaveSystem {
 
   static setBestScore(realm, score) {
     try {
-      const raw = localStorage.getItem(this.KEYS.BEST_SCORES);
-      const scores = raw ? JSON.parse(raw) : {};
+      if (!Number.isFinite(score)) return;
+      const scores = this._parseObj(localStorage.getItem(this.KEYS.BEST_SCORES));
       if ((scores[realm] || 0) < score) {
         scores[realm] = score;
         localStorage.setItem(this.KEYS.BEST_SCORES, JSON.stringify(scores));

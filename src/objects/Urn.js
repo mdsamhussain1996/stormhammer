@@ -5,13 +5,15 @@ import { audio } from '../systems/Audio.js';
  * Non-solid decorative urn / pot.
  * Smashes on hammer impact and yields coins or a heart.
  */
-export class Urn extends Phaser.GameObjects.Sprite {
+export class Urn extends Phaser.Physics.Arcade.Sprite {
   constructor(scene, x, y) {
     super(scene, x, y, 'obj_urn');
     this.scene = scene;
     this.broken = false;
 
     scene.add.existing(this);
+    scene.physics.add.existing(this, true);
+    this.refreshBody();
     this.setDepth(14);
   }
 

@@ -27,12 +27,40 @@ export class FXSystem {
 
   // --- Hit Stop Frame Freeze (60–90 ms regular, 120 ms boss) ---
   hitStop(durationMs = 75) {
-    if (this.scene.physics.world.isPaused) return;
+    if (!this.scene?.physics?.world || this.scene.physics.world.isPaused) return;
     this.scene.physics.world.isPaused = true;
-    this.scene.time.delayedCall(durationMs, () => {
-      if (this.scene?.physics?.world) {
-        this.scene.physics.world.isPaused = false;
+    const scene = this.scene;
+    scene.time.delayedCall(durationMs, () => {
+      if (scene?.physics?.world) {
+        scene.physics.world.isPaused = false;
       }
+    });
+  }
+
+  bossHitStop(isKill = false) {
+    this.hitStop(isKill ? 150 : 100);
+    this.zoomPunch(1.06, 120);
+  }
+
+  // --- Text Popup (e.g. SHATTER!, GUARD BROKEN!, +1 UPGRADE) ---
+  showTextPopup(x, y, text, color = '#f2c14e') {
+    if (!this.scene?.add) return;
+    const txt = this.scene.add.text(x, y, text, {
+      fontFamily: "'Alegreya Sans SC', sans-serif",
+      fontSize: '15px',
+      color,
+      stroke: '#000000',
+      strokeThickness: 3,
+      fontStyle: 'bold'
+    }).setOrigin(0.5).setDepth(82);
+
+    this.scene.tweens.add({
+      targets: txt,
+      y: y - 34,
+      alpha: { from: 1, to: 0 },
+      duration: 700,
+      ease: 'Back.easeOut',
+      onComplete: () => { if (txt.active) txt.destroy(); }
     });
   }
 
@@ -84,21 +112,33 @@ export class FXSystem {
     if (!active) return;
     const W = this.scene.scale.width;
     const H = this.scene.scale.height;
-    this.vignetteGraphics.fillStyle(0xff1122, 0.18);
+    const t = this.scene.time ? this.scene.time.now : 0;
+    const pulse = 0.5 + 0.5 * Math.sin(t / 180);
+    const alpha = 0.08 + pulse * 0.14;
+    this.vignetteGraphics.fillStyle(0xff1122, alpha);
     this.vignetteGraphics.fillRect(0, 0, W, H);
+    this.vignetteGraphics.lineStyle(18, 0xff1122, alpha + 0.12);
+    this.vignetteGraphics.strokeRect(0, 0, W, H);
   }
 
   // --- Zoom Punch on Boss / Heavy hits ---
   zoomPunch(targetZoom = 1.09, duration = 120) {
     const cam = this.scene.cameras.main;
-    this.scene.tweens.add({
+    if (!cam) return;
+    if (this._zoomTween) {
+      this._zoomTween.stop();
+      this._zoomTween = null;
+      cam.setZoom(1.0);
+    }
+    this._zoomTween = this.scene.tweens.add({
       targets: cam,
       zoom: targetZoom,
       duration: duration,
       yoyo: true,
       ease: 'Sine.easeInOut',
       onComplete: () => {
-        cam.setZoom(1.0);
+        this._zoomTween = null;
+        if (cam.scene) cam.setZoom(1.0);
       }
     });
   }
@@ -112,7 +152,9 @@ export class FXSystem {
     this.flashGraphics.fillRect(0, 0, W, H);
 
     this.scene.time.delayedCall(duration, () => {
-      this.flashGraphics.clear();
+      if (this.flashGraphics && this.flashGraphics.scene) {
+        this.flashGraphics.clear();
+      }
     });
   }
 
@@ -121,7 +163,16 @@ export class FXSystem {
     if (!sprite?.setTintFill) return;
     sprite.setTintFill(0xffffff);
     this.scene.time.delayedCall(duration, () => {
-      if (sprite?.clearTint) {
+      if (!sprite || !sprite.active) return;
+      if (sprite.freezeTimer > 0) {
+        sprite.setTint(0xaef2ff);
+      } else if (sprite.burnTimer > 0) {
+        sprite.setTint(0xff7722);
+      } else if (sprite.guardBrokenTimer > 0) {
+        sprite.setTint(0xcca677);
+      } else if (sprite.baseTint != null) {
+        sprite.setTint(sprite.baseTint);
+      } else if (sprite.clearTint) {
         sprite.clearTint();
       }
     });
@@ -129,6 +180,7 @@ export class FXSystem {
 
   // --- Spark / Splinter Bursts ---
   burst(x, y, count = 12, colors = [0xffffff, 0xf2c14e, 0xff8a3d], speed = 220, lifespan = 500, gravity = 600) {
+    if (!this.scene?.add) return;
     for (let i = 0; i < count; i++) {
       const angle = Phaser.Math.FloatBetween(0, Math.PI * 2);
       const spd = speed * Phaser.Math.FloatBetween(0.3, 1.0);
@@ -138,6 +190,11 @@ export class FXSystem {
         .setDepth(40);
 
       this.scene.physics.add.existing(p);
+      if (gravity === 0) {
+        p.body.setAllowGravity(false);
+      } else {
+        p.body.setGravityY(gravity - 2000);
+      }
       p.body.setVelocity(Math.cos(angle) * spd, Math.sin(angle) * spd - speed * 0.3);
 
       this.scene.tweens.add({
@@ -145,17 +202,19 @@ export class FXSystem {
         alpha: 0,
         scale: 0.2,
         duration: lifespan,
-        onComplete: () => p.destroy()
+        onComplete: () => { if (p.active) p.destroy(); }
       });
     }
   }
 
   // --- Dust Puffs on Run / Jump / Land ---
   dustPuff(x, y, count = 6) {
+    if (!this.scene?.add) return;
     for (let i = 0; i < count; i++) {
       const p = this.scene.add.circle(x, y, Phaser.Math.Between(2, 4), 0xdcd2be, 0.6)
         .setDepth(35);
       this.scene.physics.add.existing(p);
+      p.body.setAllowGravity(false);
       const vx = Phaser.Math.FloatBetween(-60, 60);
       const vy = Phaser.Math.FloatBetween(-30, -70);
       p.body.setVelocity(vx, vy);
@@ -165,7 +224,7 @@ export class FXSystem {
         alpha: 0,
         scale: 1.8,
         duration: 350,
-        onComplete: () => p.destroy()
+        onComplete: () => { if (p.active) p.destroy(); }
       });
     }
   }
@@ -197,6 +256,7 @@ export class FXSystem {
       delay: theme === 'fortress' ? 80 : 160,
       loop: true,
       callback: () => {
+        if (!this.scene || !this.scene.sys?.isActive()) return;
         const cam = this.scene.cameras.main;
         const x = Phaser.Math.FloatBetween(cam.scrollX - 50, cam.scrollX + cam.width + 50);
 
@@ -206,12 +266,13 @@ export class FXSystem {
           const ember = this.scene.add.rectangle(x, y, Phaser.Math.Between(2, 4), Phaser.Math.Between(2, 4), 0xff8a3d, 0.8)
             .setDepth(60);
           this.scene.physics.add.existing(ember);
+          ember.body.setAllowGravity(false);
           ember.body.setVelocity(Phaser.Math.FloatBetween(-30, 30), Phaser.Math.FloatBetween(-80, -180));
           this.scene.tweens.add({
             targets: ember,
             alpha: 0,
             duration: Phaser.Math.Between(2000, 3200),
-            onComplete: () => ember.destroy()
+            onComplete: () => { if (ember.active) ember.destroy(); }
           });
         } else if (theme === 'leaf') {
           // Falling leaves & Fireflies
@@ -230,15 +291,16 @@ export class FXSystem {
               repeat: -1,
               duration: 800
             });
-            this.scene.time.delayedCall(4000, () => firefly.destroy());
+            this.scene.time.delayedCall(4000, () => { if (firefly.active) firefly.destroy(); });
           } else {
             // Rain droplet / leaf
             const y = cam.scrollY - 10;
             const drop = this.scene.add.rectangle(x, y, 1.5, 8, 0x8ab4d4, 0.5)
               .setDepth(60);
             this.scene.physics.add.existing(drop);
+            drop.body.setAllowGravity(false);
             drop.body.setVelocity(40, 450);
-            this.scene.time.delayedCall(1200, () => drop.destroy());
+            this.scene.time.delayedCall(1200, () => { if (drop.active) drop.destroy(); });
           }
         } else if (theme === 'dust') {
           // Castle dust motes catching window light
@@ -247,19 +309,27 @@ export class FXSystem {
             .setBlendMode(Phaser.BlendModes.ADD)
             .setDepth(60);
           this.scene.physics.add.existing(mote);
+          mote.body.setAllowGravity(false);
           mote.body.setVelocity(Phaser.Math.FloatBetween(-15, 15), Phaser.Math.FloatBetween(-10, -25));
+          this.scene.tweens.add({
+            targets: mote,
+            alpha: 0,
+            duration: Phaser.Math.Between(2200, 3600),
+            onComplete: () => { if (mote.active) mote.destroy(); }
+          });
         } else if (theme === 'snow') {
           // Drifting blizzard snowflakes
           const y = cam.scrollY - 10;
           const flake = this.scene.add.circle(x, y, Phaser.Math.FloatBetween(1.5, 3.0), 0xe8f6ff, 0.75)
             .setDepth(60);
           this.scene.physics.add.existing(flake);
+          flake.body.setAllowGravity(false);
           flake.body.setVelocity(Phaser.Math.FloatBetween(40, 120), Phaser.Math.FloatBetween(80, 160));
           this.scene.tweens.add({
             targets: flake,
             x: x + Phaser.Math.FloatBetween(30, 80),
             duration: 2500,
-            onComplete: () => flake.destroy()
+            onComplete: () => { if (flake.active) flake.destroy(); }
           });
         } else if (theme === 'storm') {
           // Heavy slanted storm rain + occasional lightning flicker
@@ -268,8 +338,9 @@ export class FXSystem {
             .setRotation(0.2)
             .setDepth(60);
           this.scene.physics.add.existing(rain);
+          rain.body.setAllowGravity(false);
           rain.body.setVelocity(Phaser.Math.FloatBetween(120, 200), Phaser.Math.FloatBetween(600, 800));
-          this.scene.time.delayedCall(900, () => rain.destroy());
+          this.scene.time.delayedCall(900, () => { if (rain.active) rain.destroy(); });
 
           // Rare ambient sky lightning arc
           if (Math.random() < 0.04) {
@@ -380,9 +451,15 @@ export class FXSystem {
   destroy() {
     if (this.ambientTimer) {
       this.ambientTimer.remove();
+      this.ambientTimer = null;
+    }
+    if (this._zoomTween) {
+      this._zoomTween.stop();
+      this._zoomTween = null;
     }
     this.lightningGraphics.destroy();
     this.capeGraphics.destroy();
     this.flashGraphics.destroy();
+    if (this.vignetteGraphics) this.vignetteGraphics.destroy();
   }
 }

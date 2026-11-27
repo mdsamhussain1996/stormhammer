@@ -133,6 +133,9 @@ export class ForgeScene extends Phaser.Scene {
       this.upgradeCards.push(card);
     });
 
+    // Decorative Anvil emblem near bottom-left
+    this.anvilIcon = this.add.text(W / 2 - 220, H - 56, '⚒️', { fontSize: '30px' }).setOrigin(0.5);
+
     // Continue to next realm button
     const contBtn = this.add.container(W / 2, H - 56);
     const contBg = this.add.graphics();
@@ -228,8 +231,19 @@ export class ForgeScene extends Phaser.Scene {
     container.setSize(w, h);
     container.setInteractive(new Phaser.Geom.Rectangle(0, 0, w, h), Phaser.Geom.Rectangle.Contains);
 
+    const refresh = () => {
+      const nowMax = item.level >= item.maxLevel;
+      const nowAfford = this.coins >= item.cost && !nowMax;
+      levelText.setText(`LVL: ${item.level}/${item.maxLevel}`);
+      costText.setText(nowMax ? 'MAXED' : `${item.cost} COINS`);
+      costText.setColor(nowMax ? '#7fd4ff' : (nowAfford ? '#f2c14e' : '#666666'));
+      this.drawCardBg(bg, w, h, nowAfford, nowMax);
+    };
+    container._refreshCard = refresh;
+
     container.on('pointerdown', () => {
-      if (isMax || this.coins < item.cost) {
+      const currentlyMax = item.level >= item.maxLevel;
+      if (currentlyMax || this.coins < item.cost) {
         audio.playSfx('hurt');
         return;
       }
@@ -247,16 +261,54 @@ export class ForgeScene extends Phaser.Scene {
         this.hp = (this.hp || 5) + 1;
       }
 
-      // Refresh UI
+      // Anvil strike feedback: sparks + card pop + popup + refresh all cards
+      this.cameras.main.shake(120, 0.006);
+      if (this.anvilIcon) {
+        this.tweens.add({
+          targets: this.anvilIcon,
+          scale: { from: 1.35, to: 1.0 },
+          duration: 180,
+          ease: 'Back.easeOut'
+        });
+      }
+      for (let s = 0; s < 10; s++) {
+        const spark = this.add.circle(x + w / 2, y + h / 2, Phaser.Math.Between(2, 4), s % 2 === 0 ? 0xf2c14e : 0xff7722);
+        const angle = Phaser.Math.FloatBetween(0, Math.PI * 2);
+        const dist = Phaser.Math.Between(24, 64);
+        this.tweens.add({
+          targets: spark,
+          x: spark.x + Math.cos(angle) * dist,
+          y: spark.y + Math.sin(angle) * dist,
+          alpha: 0,
+          duration: 360,
+          onComplete: () => spark.destroy()
+        });
+      }
+      const popup = this.add.text(x + w / 2, y + 18, '+1 UPGRADED!', {
+        fontFamily: "'Alegreya Sans SC', sans-serif",
+        fontSize: '14px',
+        color: '#7fd4ff',
+        stroke: '#000000',
+        strokeThickness: 3,
+        fontStyle: 'bold'
+      }).setOrigin(0.5);
+      this.tweens.add({
+        targets: popup,
+        y: popup.y - 26,
+        alpha: 0,
+        duration: 600,
+        onComplete: () => popup.destroy()
+      });
+
       this.coinsText.setText(`COINS: ${this.coins}`);
-      levelText.setText(`LVL: ${item.level}/${item.maxLevel}`);
-      const nowMax = item.level >= item.maxLevel;
-      costText.setText(nowMax ? 'MAXED' : `${item.cost} COINS`);
-      costText.setColor(nowMax ? '#7fd4ff' : (this.coins >= item.cost ? '#f2c14e' : '#666666'));
-      this.drawCardBg(bg, w, h, this.coins >= item.cost && !nowMax, nowMax);
+      this.refreshAllCards();
     });
 
     return container;
+  }
+
+  refreshAllCards() {
+    this.upgradeCards.forEach(card => card._refreshCard?.());
   }
 
   drawCardBg(gfx, w, h, canAfford, isMax) {

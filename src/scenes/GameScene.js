@@ -14,11 +14,13 @@ import { ShieldKnight } from '../entities/enemies/ShieldKnight.js';
 import { TreantBoss } from '../entities/enemies/TreantBoss.js';
 import { WraithBoss } from '../entities/enemies/WraithBoss.js';
 import { EmberJarlBoss } from '../entities/enemies/EmberJarlBoss.js';
+import { FrostJarlBoss } from '../entities/enemies/FrostJarlBoss.js';
 import { StormcallerBoss } from '../entities/enemies/StormcallerBoss.js';
 
 import { Crate } from '../objects/Crate.js';
 import { Urn } from '../objects/Urn.js';
 import { Gate } from '../objects/Gate.js';
+import { Pickup } from '../objects/Pickup.js';
 import { CrackedBlock } from '../objects/CrackedBlock.js';
 import { MovingPlatform, CrumblingPlatform } from '../objects/MovingPlatform.js';
 
@@ -39,13 +41,30 @@ export class GameScene extends Phaser.Scene {
   }
 
   init(data) {
-    this.currentRealm = data.realm || 1;
-    this.inheritedPlayerState = data.playerState || null;
+    const rawRealm = data?.realm || 1;
+    this.currentRealm = Math.min(5, Math.max(1, rawRealm));
+    this.inheritedPlayerState = data?.playerState || null;
   }
 
   create() {
     this.hasLevelCleared = false;
     this.hasHeroDied = false;
+    this.elapsedSeconds = 0;
+    this.shownTips = new Set();
+
+    // Reset time scales cleanly on entry & shutdown
+    this.time.timeScale = 1;
+    this.physics.world.timeScale = 1;
+    this.physics.world.isPaused = false;
+
+    this.events.once('shutdown', () => {
+      this.time.timeScale = 1;
+      this.physics.world.timeScale = 1;
+      this.physics.world.isPaused = false;
+      this.inputSystem?.destroy();
+      this.fx?.destroy();
+      this.parallax?.destroy();
+    });
 
     // 1. Select level JSON (5 Total Realms)
     const levelMap = { 1: level1Data, 2: level2Data, 3: level3Data, 4: level4Data, 5: level5Data };
@@ -63,8 +82,9 @@ export class GameScene extends Phaser.Scene {
       validateLevelReachability(this.levelData);
     }
 
-    // Set Arcade Physics world bounds
+    // Set Arcade Physics world bounds (block left/right, allow top/bottom pits)
     this.physics.world.setBounds(0, 0, this.worldWidthPx, this.worldHeightPx + 100);
+    this.physics.world.setBoundsCollision(true, true, false, false);
 
     // 2. Systems
     this.fx = new FXSystem(this);
@@ -90,7 +110,7 @@ export class GameScene extends Phaser.Scene {
     this.platformsGroup = this.physics.add.staticGroup();
     this.spikesGroup = this.physics.add.staticGroup();
     this.cratesGroup = this.physics.add.staticGroup();
-    this.urnsGroup = this.add.group();
+    this.urnsGroup = this.physics.add.staticGroup();
     this.pickupsGroup = this.physics.add.group();
     this.enemiesGroup = this.physics.add.group();
     this.fireballsGroup = this.physics.add.group();
@@ -123,15 +143,23 @@ export class GameScene extends Phaser.Scene {
     const upgrades = SaveSystem.getUpgrades();
     this.hero.maxHp = 5 + (upgrades.maxHp || 0);
     this.hero.hp = this.hero.maxHp;
-    this.hero.hammer.maxThrowDistance += (upgrades.throwRange || 0) * 60;
+    this.hero.hammerDamageBonus = upgrades.hammerDamage || 0;
+    this.hero.throwRangeBonus = (upgrades.throwRange || 0) * 60;
+    this.hero.stormMaxDuration = 15.0 + (upgrades.stormDuration || 0) * 4.0;
+    this.hero.hammer.maxThrowDistance += this.hero.throwRangeBonus;
+    this.coinsAtRealmStart = 0;
 
     // Restore inherited player state if continuing
     if (this.inheritedPlayerState) {
       this.hero.hp = Math.min(this.hero.maxHp, this.inheritedPlayerState.hp != null ? this.inheritedPlayerState.hp : 5);
       this.hero.coins = this.inheritedPlayerState.coins || 0;
+      this.coinsAtRealmStart = this.hero.coins;
       this.hero.score = this.inheritedPlayerState.score || 0;
       this.hero.kills = this.inheritedPlayerState.kills || 0;
       this.hero.hasWingBoots = !!this.inheritedPlayerState.hasWingBoots;
+      if (this.inheritedPlayerState.died) {
+        this.stats.died = true;
+      }
     }
 
     // 5. Gate Spawn
@@ -243,6 +271,8 @@ export class GameScene extends Phaser.Scene {
           const r = sy;
           this.setTile(c, r, 3);
           const spike = this.spikesGroup.create(c * TS + TS / 2, r * TS + TS / 2, 'tile_spike');
+          spike.body.setSize(34, 20);
+          spike.body.setOffset(3, 20);
           spike.refreshBody();
         }
       });
@@ -250,12 +280,13 @@ export class GameScene extends Phaser.Scene {
   }
 
   spawnCratesAndUrns(TS) {
-    // Choose one random crate after tile 15 to hold the key
+    // Choose one random crate after tile 15 to hold the key (with safe fallback)
     const eligibleCrates = this.levelData.crates.filter(([cx]) => cx > 15);
-    const keyCrateCoord = eligibleCrates[Math.floor(Math.random() * eligibleCrates.length)];
+    const pool = eligibleCrates.length > 0 ? eligibleCrates : this.levelData.crates;
+    const keyCrateCoord = pool.length > 0 ? pool[Math.floor(Math.random() * pool.length)] : null;
 
     this.levelData.crates.forEach(([cx, cy]) => {
-      const isKey = cx === keyCrateCoord[0] && cy === keyCrateCoord[1];
+      const isKey = keyCrateCoord ? (cx === keyCrateCoord[0] && cy === keyCrateCoord[1]) : false;
       const crate = new Crate(this, cx * TS + TS / 2, cy * TS + TS / 2, isKey);
       this.cratesGroup.add(crate);
       this.setTile(cx, cy, 4);
@@ -339,12 +370,57 @@ export class GameScene extends Phaser.Scene {
         delay: 3600,
         loop: true,
         callback: () => {
-          if (!this.hero || this.hero.hp <= 0) return;
-          const geyserX = this.hero.x + (Math.random() - 0.5) * 160;
-          const geyserY = this.worldHeightPx - 20;
-          this.fx.burst(geyserX, geyserY, 14, [0xff3300, 0xf2c14e, 0xffffff], 200, 600, -500);
-          audio.playSfx('break');
-          this.fx.shake(0.008, 150);
+          if (!this.sys?.isActive() || !this.hero || this.hero.hp <= 0) return;
+          const geyserX = Phaser.Math.Clamp(this.hero.x + (Math.random() - 0.5) * 160, 80, this.worldWidthPx - 80);
+          const geyserY = this.worldHeightPx - 14;
+
+          // 0.9s bubbling molten fissure telegraph
+          const fissure = this.add.ellipse(geyserX, geyserY, 44, 12, 0xff5500, 0.75)
+            .setStrokeStyle(2, 0xf2c14e, 0.9)
+            .setDepth(22);
+          this.tweens.add({
+            targets: fissure,
+            scaleX: 1.25,
+            scaleY: 1.4,
+            alpha: 0.95,
+            yoyo: true,
+            repeat: 4,
+            duration: 90
+          });
+          this.fx.burst(geyserX, geyserY, 5, [0xff5500, 0xf2c14e], 80, 350, -150);
+
+          this.time.delayedCall(900, () => {
+            if (fissure.active) fissure.destroy();
+            if (!this.sys?.isActive() || !this.hero || this.hero.hp <= 0) return;
+
+            // Erupting fiery column
+            const col = this.add.rectangle(geyserX, geyserY - 80, 36, 160, 0xff4400, 0.78)
+              .setStrokeStyle(2, 0xffe066, 0.9)
+              .setDepth(23);
+            this.physics.add.existing(col);
+            col.body.setAllowGravity(false);
+            col.body.setImmovable(true);
+
+            let hitOnce = false;
+            this.physics.add.overlap(col, this.hero, () => {
+              if (!hitOnce && col.active) {
+                hitOnce = true;
+                this.hero.takeHit(1, geyserX, false);
+              }
+            });
+
+            this.fx.burst(geyserX, geyserY - 10, 14, [0xff3300, 0xf2c14e, 0xffffff], 200, 600, -500);
+            audio.playSfx('break');
+            this.fx.shake(0.008, 150);
+
+            this.tweens.add({
+              targets: col,
+              alpha: 0,
+              scaleX: 0.5,
+              duration: 450,
+              onComplete: () => { if (col.active) col.destroy(); }
+            });
+          });
         }
       });
     } else if (this.theme === 'forest') {
@@ -352,17 +428,44 @@ export class GameScene extends Phaser.Scene {
         delay: 4500,
         loop: true,
         callback: () => {
-          if (!this.hero || this.hero.hp <= 0) return;
-          const acornX = this.hero.x + (Math.random() - 0.5) * 120;
-          const acorn = this.add.circle(acornX, 40, 6, 0x5a3d28).setDepth(20);
-          this.physics.add.existing(acorn);
-          acorn.body.setVelocityY(280);
-          this.physics.add.overlap(acorn, this.hero, () => {
-            this.hero.takeHit(1, acorn.x);
-            acorn.destroy();
+          if (!this.sys?.isActive() || !this.hero || this.hero.hp <= 0) return;
+          const acornX = Phaser.Math.Clamp(this.hero.x + (Math.random() - 0.5) * 120, 40, this.worldWidthPx - 40);
+
+          // 0.5s top-edge leaf-rustle warning before dropping
+          const warn = this.add.circle(acornX, 20, 10, 0x6ec244, 0.8).setDepth(21);
+          this.tweens.add({
+            targets: warn,
+            x: { from: acornX - 4, to: acornX + 4 },
+            yoyo: true,
+            repeat: 4,
+            duration: 50
           });
-          this.time.delayedCall(2200, () => {
-            if (acorn.active) acorn.destroy();
+          this.fx.burst(acornX, 20, 4, [0x6ec244, 0x3e7a2b], 60, 300, 100);
+
+          this.time.delayedCall(500, () => {
+            if (warn.active) warn.destroy();
+            if (!this.sys?.isActive() || !this.hero || this.hero.hp <= 0) return;
+
+            const acorn = this.add.circle(acornX, 24, 6, 0x5a3d28).setDepth(20);
+            this.physics.add.existing(acorn);
+            acorn.body.setVelocityY(280);
+
+            this.physics.add.overlap(acorn, this.hero, () => {
+              if (!acorn.active) return;
+              this.hero.takeHit(1, acorn.x);
+              acorn.destroy();
+            });
+            const smashAcorn = () => {
+              if (!acorn.active) return;
+              this.fx.burst(acorn.x, acorn.y, 4, [0x5a3d28, 0x8a5a32], 80, 220, 300);
+              acorn.destroy();
+            };
+            this.physics.add.collider(acorn, this.solidsGroup, smashAcorn);
+            this.physics.add.collider(acorn, this.platformsGroup, smashAcorn);
+
+            this.time.delayedCall(2200, () => {
+              if (acorn.active) acorn.destroy();
+            });
           });
         }
       });
@@ -406,6 +509,10 @@ export class GameScene extends Phaser.Scene {
           enemy = new EmberJarlBoss(this, ex, ey);
           this.activeBoss = enemy;
           break;
+        case 'frost_jarl_boss':
+          enemy = new FrostJarlBoss(this, ex, ey);
+          this.activeBoss = enemy;
+          break;
         case 'stormcaller_boss':
           enemy = new StormcallerBoss(this, ex, ey);
           this.activeBoss = enemy;
@@ -413,6 +520,27 @@ export class GameScene extends Phaser.Scene {
       }
 
       if (enemy) {
+        // Gentle Realm 3-5 scaling for non-boss enemies
+        if (!enemy.isBoss && this.currentRealm >= 3) {
+          const speedScale = this.currentRealm >= 5 ? 1.22 : 1.12;
+          if (enemy.patrolSpeed) enemy.patrolSpeed *= speedScale;
+          if (enemy.chaseSpeed) enemy.chaseSpeed *= speedScale;
+          if (enemy.walkSpeed) enemy.walkSpeed *= speedScale;
+          if (enemy.chargeSpeed) enemy.chargeSpeed *= speedScale;
+          if (enemy.speed) enemy.speed *= speedScale;
+
+          if (eData.type === 'brute') {
+            const hpBonus = this.currentRealm >= 5 ? 2 : 1;
+            enemy.hp += hpBonus;
+            enemy.maxHp += hpBonus;
+          } else if (eData.type === 'shield_knight') {
+            enemy.hp += 1;
+            enemy.maxHp += 1;
+          } else if (this.currentRealm >= 5 && eData.type !== 'bat') {
+            enemy.hp += 1;
+            enemy.maxHp += 1;
+          }
+        }
         this.enemiesGroup.add(enemy);
       }
     });
@@ -429,11 +557,16 @@ export class GameScene extends Phaser.Scene {
       return this.hero.droppingThroughPlank <= 0;
     });
 
-    // Hero vs Moving & Crumbling platforms
-    this.physics.add.collider(this.hero, this.movingPlatformsGroup);
+    // Hero vs Moving & Crumbling platforms (support drop-through + horizontal carry)
+    this.physics.add.collider(this.hero, this.movingPlatformsGroup, (hero, mp) => {
+      if (hero.body.blocked.down || hero.body.touching.down) {
+        hero.standingMovingPlatform = mp;
+      }
+    }, () => this.hero.droppingThroughPlank <= 0);
+
     this.physics.add.collider(this.hero, this.crumblingPlatformsGroup, (hero, cp) => {
       if (cp.stepOn) cp.stepOn();
-    });
+    }, () => this.hero.droppingThroughPlank <= 0);
 
     // Hero vs closed Gate barrier (removed when the gate opens)
     if (this.gate && this.gate.barrier) {
@@ -443,9 +576,13 @@ export class GameScene extends Phaser.Scene {
     // Hero vs Crates (solid)
     this.physics.add.collider(this.hero, this.cratesGroup);
 
-    // Pickups vs Solids & Crates
+    // Pickups vs Solids, Crates & all Platforms (prevents falling through one-ways)
     this.physics.add.collider(this.pickupsGroup, this.solidsGroup);
     this.physics.add.collider(this.pickupsGroup, this.cratesGroup);
+    this.physics.add.collider(this.pickupsGroup, this.platformsGroup);
+    this.physics.add.collider(this.pickupsGroup, this.crackedBlocksGroup);
+    this.physics.add.collider(this.pickupsGroup, this.movingPlatformsGroup);
+    this.physics.add.collider(this.pickupsGroup, this.crumblingPlatformsGroup);
 
     // Enemies vs Solids & Crates
     this.physics.add.collider(this.enemiesGroup, this.solidsGroup);
@@ -458,18 +595,25 @@ export class GameScene extends Phaser.Scene {
         pickup.collect(hero);
       } else if (pickup.pickupType === 'coin') {
         hero.coins += 1;
-        hero.score += 10;
-        audio.playSfx('coin');
+        if (hero.addScore) hero.addScore(10);
+        else hero.score += 10;
+        audio.playSfx('coin', { pitchMult: hero.getPitchMult?.() || 1 });
         this.fx.burst(pickup.x, pickup.y, 6, [0xf2c14e, 0xfff3c0], 120, 300, 0);
         pickup.destroy();
       }
     });
 
-    // Hero vs Enemies
+    // Hero vs Enemies (with per-enemy Aegis shield cooldown)
     this.physics.add.overlap(this.hero, this.enemiesGroup, (hero, enemy) => {
       if (enemy.isDead) return;
       if (hero.shieldTimer > 0) {
-        enemy.takeDamage(1, hero.x);
+        const now = this.time.now;
+        if (!enemy._lastShieldHit || now - enemy._lastShieldHit >= 400) {
+          enemy._lastShieldHit = now;
+          enemy.takeDamage(1, hero.x);
+          audio.playSfx('hit');
+          this.fx.burst(enemy.x, enemy.y, 8, [0x9ef0e0, 0xffffff], 140, 260, 0);
+        }
       } else {
         hero.takeHit(1, enemy.x);
       }
@@ -488,9 +632,9 @@ export class GameScene extends Phaser.Scene {
       arrow.destroy();
     });
 
-    // Hero vs Spikes
+    // Hero vs Spikes (not parryable)
     this.physics.add.overlap(this.hero, this.spikesGroup, (hero, spike) => {
-      hero.takeHit(1, spike.x);
+      hero.takeHit(1, spike.x, false);
     });
 
     // Thrown Hammer vs Enemies
@@ -555,34 +699,67 @@ export class GameScene extends Phaser.Scene {
     // Check Pause
     if (this.inputSystem.justPause()) {
       this.scene.launch('PauseScene');
+      this.scene.pause('HUDScene');
       this.scene.pause();
       return;
     }
 
+    if (!this.hasLevelCleared && !this.hasHeroDied) {
+      this.elapsedSeconds += (delta || 16.6) / 1000;
+    }
+
+    // Update Moving Platforms first & carry hero horizontally if standing on one
+    [...this.movingPlatformsGroup.getChildren()].forEach(mp => {
+      mp.update(time, delta);
+    });
+    if (this.hero.standingMovingPlatform && this.hero.standingMovingPlatform.active && this.hero.body.blocked.down) {
+      this.hero.x = Phaser.Math.Clamp(
+        this.hero.x + (this.hero.standingMovingPlatform.deltaX || 0),
+        20,
+        this.worldWidthPx - 20
+      );
+    }
+    this.hero.standingMovingPlatform = null;
+
     // Update Hero & Input
     this.hero.update(time, delta, this.inputSystem);
 
+    // Realm 1 contextual onboarding tips
+    if (this.currentRealm === 1 && !this.hero.heroDead) {
+      const hud = this.scene.get('HUDScene');
+      if (this.hero.x >= 10 * 40 && !this.shownTips.has('throw')) {
+        this.shownTips.add('throw');
+        hud?.showToast('💡 Hold [K/X] to Charge Throw · [Shift/C] Air Dash', 2200);
+      } else if (this.hero.x >= 36 * 40 && !this.shownTips.has('parry')) {
+        this.shownTips.add('parry');
+        hud?.showToast('💡 Press [Q] to Parry · [↓ + J] Ground Slam', 2200);
+      } else if (this.hero.x >= 78 * 40 && !this.shownTips.has('rune')) {
+        this.shownTips.add('rune');
+        hud?.showToast('💡 Press [E/R] for Stone Rune to smash Shield Knights!', 2200);
+      }
+    }
+
     // Update Crates (sparkle hints)
-    this.cratesGroup.getChildren().forEach(crate => {
+    [...this.cratesGroup.getChildren()].forEach(crate => {
       crate.update(time, delta, this.hero);
     });
 
+    // Rescue key pickups if fallen into a pit
+    [...this.pickupsGroup.getChildren()].forEach(p => {
+      if (p.rescueIfFallen) p.rescueIfFallen();
+    });
+
     // Update Enemies
-    this.enemiesGroup.getChildren().forEach(enemy => {
+    [...this.enemiesGroup.getChildren()].forEach(enemy => {
       enemy.update(time, delta, this.hero);
     });
 
-    // Update Moving Platforms
-    this.movingPlatformsGroup.getChildren().forEach(mp => {
-      mp.update(time, delta);
-    });
-
     // Update Fireballs & Arrows
-    this.fireballsGroup.getChildren().forEach(fb => {
+    [...this.fireballsGroup.getChildren()].forEach(fb => {
       fb.update(time, delta);
     });
 
-    this.arrowsGroup.getChildren().forEach(arr => {
+    [...this.arrowsGroup.getChildren()].forEach(arr => {
       arr.update(time, delta);
     });
 
@@ -608,10 +785,14 @@ export class GameScene extends Phaser.Scene {
     if (this.hasLevelCleared || this.hasHeroDied) return;
     this.hasLevelCleared = true;
 
-    // Save progression
-    SaveSystem.setHighestRealm(this.currentRealm + 1);
+    // Save progression (clamped to 1..5, only count net coins earned this realm)
+    SaveSystem.setHighestRealm(Math.min(5, this.currentRealm + 1));
     SaveSystem.setBestScore(this.currentRealm, this.hero.score);
-    SaveSystem.addTotalCoins(this.hero.coins);
+    const coinsEarned = Math.max(0, this.hero.coins - (this.coinsAtRealmStart || 0));
+    SaveSystem.addTotalCoins(coinsEarned);
+
+    const clearTime = Math.max(1, Math.round(this.elapsedSeconds));
+    const isNewBestTime = SaveSystem.recordTime(this.currentRealm, clearTime);
 
     this.scene.stop('HUDScene');
     this.scene.start('LevelClearScene', {
@@ -622,7 +803,9 @@ export class GameScene extends Phaser.Scene {
       score: this.hero.score,
       hasWingBoots: this.hero.hasWingBoots,
       hp: this.hero.hp,
-      stats: this.stats
+      stats: this.stats,
+      clearTime,
+      isNewBestTime
     });
   }
 
@@ -632,13 +815,16 @@ export class GameScene extends Phaser.Scene {
 
     this.stats.died = true;
     this.time.delayedCall(800, () => {
+      if (!this.sys?.isActive()) return;
       this.scene.stop('HUDScene');
       this.scene.start('GameOverScene', {
         realm: this.currentRealm,
         name: this.levelData.name,
         coins: this.hero.coins,
         score: this.hero.score,
-        hasWingBoots: this.hero.hasWingBoots
+        kills: this.hero.kills,
+        hasWingBoots: this.hero.hasWingBoots,
+        died: true
       });
     });
   }

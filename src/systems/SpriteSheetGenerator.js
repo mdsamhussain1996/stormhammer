@@ -681,12 +681,18 @@ export class SpriteSheetGenerator {
     const FW = 64;
     const FH = 80;
 
-    ['castle', 'fortress'].forEach(themeName => {
+    ['castle', 'fortress', 'frost', 'storm'].forEach(themeName => {
       const canvas = this.createCanvas(FW * 18, FH);
       const ctx = canvas.getContext('2d');
-      const robeDark = themeName === 'fortress' ? '#46141e' : '#1e2c40';
-      const robeMid = themeName === 'fortress' ? '#782634' : '#324a6c';
-      const robeLight = themeName === 'fortress' ? '#aa3e50' : '#4e70a0';
+      const palette = {
+        castle: { dark: '#1e2c40', mid: '#324a6c', light: '#4e70a0', eye: '#ffcf50', orb: '#ff9a3d' },
+        fortress: { dark: '#46141e', mid: '#782634', light: '#aa3e50', eye: '#ffcf50', orb: '#ff9a3d' },
+        frost: { dark: '#17364c', mid: '#2a5e82', light: '#6ec2e8', eye: '#aef2ff', orb: '#7fd4ff' },
+        storm: { dark: '#2a1848', mid: '#4c2c80', light: '#8e64d8', eye: '#7fd4ff', orb: '#a877ff' }
+      }[themeName];
+      const robeDark = palette.dark;
+      const robeMid = palette.mid;
+      const robeLight = palette.light;
 
       const drawCaster = (idx, state, progress) => {
         ctx.save();
@@ -736,8 +742,8 @@ export class SpriteSheetGenerator {
         ctx.arc(4, -43, 10, 0, Math.PI * 2);
         ctx.fill();
 
-        // Piercing Golden / Orange Eyes
-        ctx.fillStyle = '#ffcf50';
+        // Piercing Eyes
+        ctx.fillStyle = palette.eye;
         ctx.fillRect(3, -46, 3, 3);
         ctx.fillRect(8, -46, 3, 3);
 
@@ -746,7 +752,7 @@ export class SpriteSheetGenerator {
           const r = 6 + progress * 12;
           const grad = ctx.createRadialGradient(22, -34, 2, 22, -34, r);
           grad.addColorStop(0, '#ffffff');
-          grad.addColorStop(0.4, '#ff9a3d');
+          grad.addColorStop(0.4, palette.orb);
           grad.addColorStop(1, 'rgba(255, 60, 20, 0)');
           ctx.fillStyle = grad;
           ctx.beginPath();
@@ -967,6 +973,12 @@ export class SpriteSheetGenerator {
       frameRate: 12,
       repeat: -1
     });
+    anims.create({
+      key: 'bat_anim_swoop',
+      frames: anims.generateFrameNumbers('enemy_bat_sheet', { start: 6, end: 8 }),
+      frameRate: 12,
+      repeat: -1
+    });
 
     // --- Enemy Brute Animations ---
     anims.create({
@@ -989,7 +1001,7 @@ export class SpriteSheetGenerator {
     });
 
     // --- Enemy Caster Animations ---
-    ['castle', 'fortress'].forEach(theme => {
+    ['castle', 'fortress', 'frost', 'storm'].forEach(theme => {
       anims.create({
         key: `caster_anim_idle_${theme}`,
         frames: anims.generateFrameNumbers(`enemy_caster_sheet_${theme}`, { start: 0, end: 5 }),

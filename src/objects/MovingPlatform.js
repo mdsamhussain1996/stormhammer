@@ -1,3 +1,11 @@
+const PLANK_TEXTURE_MAP = {
+  forest: 'tile_forest_plank',
+  castle: 'tile_castle_plank',
+  fortress: 'tile_fortress_plank',
+  frost: 'tile_frost_plank',
+  storm: 'tile_storm_plank'
+};
+
 /**
  * MovingPlatform
  * Smooth oscillating one-way wooden or stone ledge moving between two waypoints.
@@ -5,7 +13,7 @@
  */
 export class MovingPlatform extends Phaser.Physics.Arcade.Sprite {
   constructor(scene, startX, startY, endX, endY, speed = 60, theme = 'forest') {
-    const tex = theme === 'castle' ? 'tile_castle_plank' : (theme === 'fortress' ? 'tile_fortress_plank' : 'tile_forest_plank');
+    const tex = PLANK_TEXTURE_MAP[theme] || 'tile_forest_plank';
     super(scene, startX, startY, tex);
     this.scene = scene;
 
@@ -13,8 +21,17 @@ export class MovingPlatform extends Phaser.Physics.Arcade.Sprite {
     this.startY = startY;
     this.endX = endX;
     this.endY = endY;
+    this.minX = Math.min(startX, endX);
+    this.maxX = Math.max(startX, endX);
+    this.minY = Math.min(startY, endY);
+    this.maxY = Math.max(startY, endY);
     this.speed = speed;
-    this.dir = 1;
+    this.dirX = endX >= startX ? 1 : -1;
+    this.dirY = endY >= startY ? 1 : -1;
+    this.prevX = startX;
+    this.prevY = startY;
+    this.deltaX = 0;
+    this.deltaY = 0;
 
     scene.add.existing(this);
     scene.physics.add.existing(this);
@@ -26,29 +43,42 @@ export class MovingPlatform extends Phaser.Physics.Arcade.Sprite {
     this.body.checkCollision.right = false;
 
     this.setDisplaySize(80, 16);
+    this.body.setSize(80, 16);
     this.setDepth(14);
+
+    // Kick off initial velocity
+    if (this.startX !== this.endX) {
+      this.body.setVelocity(this.dirX * this.speed, 0);
+    } else if (this.startY !== this.endY) {
+      this.body.setVelocity(0, this.dirY * this.speed);
+    }
   }
 
   update(time, delta) {
-    const dt = delta / 1000;
-    const isHorizontal = this.startX !== this.endX;
+    this.deltaX = this.x - this.prevX;
+    this.deltaY = this.y - this.prevY;
+    this.prevX = this.x;
+    this.prevY = this.y;
 
+    const isHorizontal = this.startX !== this.endX;
     if (isHorizontal) {
-      this.x += this.dir * this.speed * dt;
-      if (this.dir > 0 && this.x >= this.endX) {
-        this.dir = -1;
-      } else if (this.dir < 0 && this.x <= this.startX) {
-        this.dir = 1;
+      if (this.dirX > 0 && this.x >= this.maxX) {
+        this.x = this.maxX;
+        this.dirX = -1;
+      } else if (this.dirX < 0 && this.x <= this.minX) {
+        this.x = this.minX;
+        this.dirX = 1;
       }
-      this.body.velocity.x = this.dir * this.speed;
-    } else {
-      this.y += this.dir * this.speed * dt;
-      if (this.dir > 0 && this.y >= this.endY) {
-        this.dir = -1;
-      } else if (this.dir < 0 && this.y <= this.startY) {
-        this.dir = 1;
+      this.body.setVelocity(this.dirX * this.speed, 0);
+    } else if (this.startY !== this.endY) {
+      if (this.dirY > 0 && this.y >= this.maxY) {
+        this.y = this.maxY;
+        this.dirY = -1;
+      } else if (this.dirY < 0 && this.y <= this.minY) {
+        this.y = this.minY;
+        this.dirY = 1;
       }
-      this.body.velocity.y = this.dir * this.speed;
+      this.body.setVelocity(0, this.dirY * this.speed);
     }
   }
 }
@@ -59,7 +89,7 @@ export class MovingPlatform extends Phaser.Physics.Arcade.Sprite {
  */
 export class CrumblingPlatform extends Phaser.Physics.Arcade.Sprite {
   constructor(scene, x, y, theme = 'forest') {
-    const tex = theme === 'castle' ? 'tile_castle_plank' : (theme === 'fortress' ? 'tile_fortress_plank' : 'tile_forest_plank');
+    const tex = PLANK_TEXTURE_MAP[theme] || 'tile_forest_plank';
     super(scene, x, y, tex);
     this.scene = scene;
     this.origX = x;
@@ -75,6 +105,7 @@ export class CrumblingPlatform extends Phaser.Physics.Arcade.Sprite {
     this.body.checkCollision.right = false;
 
     this.setDisplaySize(70, 16);
+    this.refreshBody();
     this.setDepth(14);
   }
 
@@ -83,26 +114,38 @@ export class CrumblingPlatform extends Phaser.Physics.Arcade.Sprite {
     this.isCrumbling = true;
 
     // Shake warning
-    this.scene.tweens.add({
+    const scene = this.scene;
+    scene.tweens.add({
       targets: this,
       x: { from: this.origX - 3, to: this.origX + 3 },
       duration: 50,
       repeat: 12,
       yoyo: true,
-      onComplete: () => this.collapse()
+      onComplete: () => {
+        if (scene && scene.sys?.isActive() && this.active) {
+          this.collapse();
+        }
+      }
     });
   }
 
   collapse() {
+    if (!this.scene || !this.scene.sys?.isActive()) return;
     this.isCollapsed = true;
     this.disableBody(true, true);
     this.scene.fx.burst(this.origX, this.origY, 10, [0x8a929e, 0x5a626e, 0xffffff], 140, 300, 200);
 
     // Respawn after 3.2s
-    this.scene.time.delayedCall(3200, () => {
+    const scene = this.scene;
+    scene.time.delayedCall(3200, () => {
+      if (!scene || !scene.sys?.isActive() || !this.scene) return;
       this.enableBody(true, this.origX, this.origY, true, true);
+      this.body.checkCollision.down = false;
+      this.body.checkCollision.left = false;
+      this.body.checkCollision.right = false;
+      this.refreshBody();
       this.setAlpha(0);
-      this.scene.tweens.add({
+      scene.tweens.add({
         targets: this,
         alpha: 1,
         duration: 250

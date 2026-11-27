@@ -20,23 +20,82 @@ export class Brute extends Phaser.Physics.Arcade.Sprite {
     this.walkSpeed = 45;
     this.chargeSpeed = 240;
     this.hurtTimer = 0;
+    this.freezeTimer = 0;
+    this.burnTimer = 0;
+    this.burnTickAcc = 0;
+    this.baseTint = null;
 
     scene.add.existing(this);
     scene.physics.add.existing(this);
 
-    this.body.setSize(44, 52);
-    this.body.setOffset(10, 8);
+    this.body.setSize(48, 62);
+    this.body.setOffset(24, 24);
     this.setDepth(22);
 
-    // HP Bar Graphics
+    // HP Bar Graphics & Windup Telegraph Marker
     this.hpBar = scene.add.graphics().setDepth(23);
+    this.windupMarker = scene.add.text(x, y - 52, '!', {
+      fontFamily: "'Alegreya Sans SC', sans-serif",
+      fontSize: '24px',
+      color: '#ff4a4a',
+      stroke: '#000000',
+      strokeThickness: 4,
+      fontStyle: 'bold'
+    }).setOrigin(0.5).setDepth(24).setVisible(false);
+  }
+
+  freeze(duration = 3.5) {
+    if (this.isDead) return;
+    this.freezeTimer = duration;
+    this.setTint(0xaef2ff);
+    this.setVelocity(0, 0);
+  }
+
+  burn(duration = 3.0) {
+    if (this.isDead) return;
+    this.burnTimer = duration;
+    this.burnTickAcc = 0;
+    this.setTint(0xff7722);
   }
 
   update(time, delta, hero) {
     if (this.isDead) return;
     const dt = delta / 1000;
 
+    if (this.y > (this.scene.worldHeightPx || 560) + 40) {
+      this.isDead = true;
+      this.destroy();
+      return;
+    }
+
     this.updateHpBar();
+    this.windupMarker.setPosition(this.x, this.y - 52);
+    this.windupMarker.setVisible(this.mode === 'windup');
+
+    if (this.freezeTimer > 0) {
+      this.freezeTimer -= dt;
+      this.setVelocity(0, 0);
+      if (this.freezeTimer <= 0) {
+        if (this.baseTint != null) this.setTint(this.baseTint);
+        else this.clearTint();
+      }
+      return;
+    }
+
+    if (this.burnTimer > 0) {
+      this.burnTimer -= dt;
+      this.burnTickAcc += dt;
+      if (this.burnTickAcc >= 0.45) {
+        this.burnTickAcc = 0;
+        this.takeDamage(0.4, this.x);
+        if (this.isDead || !this.active || !this.scene) return;
+        this.scene.fx.burst(this.x, this.y, 2, [0xff5500, 0xf2c14e], 40, 120, 0);
+      }
+      if (this.burnTimer <= 0 && this.active) {
+        if (this.baseTint != null) this.setTint(this.baseTint);
+        else this.clearTint();
+      }
+    }
 
     // Play appropriate state animation
     if (this.mode === 'windup') {
@@ -187,7 +246,9 @@ export class Brute extends Phaser.Physics.Arcade.Sprite {
 
     if (this.scene.hero) {
       this.scene.hero.kills += 1;
-      this.scene.hero.score += 200;
+      this.scene.hero.addFury?.(2);
+      if (this.scene.hero.addScore) this.scene.hero.addScore(200);
+      else this.scene.hero.score += 200;
     }
 
     this.scene.fx.burst(this.x, this.y, 24, [0x6b5a4a, 0x8a7560, 0xff5a5a, 0xffffff], 280, 800, 700);
@@ -204,6 +265,7 @@ export class Brute extends Phaser.Physics.Arcade.Sprite {
 
   destroy(fromScene) {
     if (this.hpBar) this.hpBar.destroy();
+    if (this.windupMarker) this.windupMarker.destroy();
     super.destroy(fromScene);
   }
 }

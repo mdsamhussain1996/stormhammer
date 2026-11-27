@@ -14,6 +14,7 @@ export class Gate {
     this.isOpen = false;
     this.isOpening = false;
     this.openProgress = 0;
+    this.lastToastTime = 0;
 
     this.container = scene.add.container(this.worldX, 0).setDepth(16);
 
@@ -68,13 +69,28 @@ export class Gate {
   checkHeroApproach(hero) {
     if (this.isOpen || this.isOpening || !hero) return;
 
+    const bossAlive = !!(this.scene.activeBoss && !this.scene.activeBoss.isDead);
+    if (this.seal && this.seal.active) {
+      this.seal.setFillStyle(bossAlive ? 0xff4a5a : 0xf2c14e, 0.85);
+    }
+
     const dist = Math.abs(hero.x - (this.worldX + 20));
     if (dist < 60 && hero.y > 6 * 40) {
-      if (hero.hasKey) {
+      if (hero.hasKey && !bossAlive) {
         this.open();
       } else {
-        const hud = this.scene.scene.get('HUDScene');
-        hud?.showToast('Sealed. The key is hidden inside one of the crates.');
+        const now = this.scene.time ? this.scene.time.now : Date.now();
+        if (now - this.lastToastTime >= 2500) {
+          this.lastToastTime = now;
+          const hud = this.scene.scene.get('HUDScene');
+          if (bossAlive && !hero.hasKey) {
+            hud?.showToast('⚔️ Defeat the Realm Guardian and find the hidden Key!');
+          } else if (bossAlive) {
+            hud?.showToast('⚔️ Boss Seal Active! Defeat the Realm Guardian first!');
+          } else {
+            hud?.showToast('Sealed. The key is hidden inside one of the crates.');
+          }
+        }
       }
     }
   }

@@ -23,7 +23,7 @@ export class Fireball extends Phaser.Physics.Arcade.Sprite {
 
     // Lifespan
     this.lifetimer = scene.time.delayedCall(4000, () => {
-      this.explode();
+      if (scene?.sys?.isActive() && this.active) this.explode();
     });
   }
 

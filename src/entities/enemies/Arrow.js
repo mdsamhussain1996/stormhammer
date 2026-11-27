@@ -22,7 +22,9 @@ export class Arrow extends Phaser.Physics.Arcade.Sprite {
     this.setFlipX(direction < 0);
 
     // Auto-destroy after 3s
-    this.lifetimer = scene.time.delayedCall(3000, () => this.destroy());
+    this.lifetimer = scene.time.delayedCall(3000, () => {
+      if (scene?.sys?.isActive() && this.active) this.destroy();
+    });
   }
 
   update(time, delta) {

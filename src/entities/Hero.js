@@ -51,6 +51,21 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     this.comboStep = 0; // 0 = Horizontal, 1 = Uppercut Launcher, 2 = Overhead Smash
     this.comboResetTimer = 0;
 
+    // Storm Fury Streak Multiplier
+    this.furyStreak = 0;
+    this.furyTimer = 0;
+    this.furyMaxTime = 3.2;
+
+    // Animation timers
+    this.landAnimTimer = 0;
+    this.catchAnimTimer = 0;
+    this.isFlipping = false;
+
+    // Upgrade bonuses (wired from SaveSystem in GameScene)
+    this.hammerDamageBonus = 0;
+    this.throwRangeBonus = 0;
+    this.stormMaxDuration = 15.0;
+
     // Combat: Parry
     this.isParrying = false;
     this.parryTimer = 0;
@@ -76,6 +91,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     this.thunderMeter = 0; // 0 to 100
     this.throwChargeTimer = 0;
     this.hasPlayedChargeCue = false;
+    this.chargeRingGraphics = scene.add.graphics().setDepth(29);
     this.isSlamming = false;
     this.slamHitEnemies = new Set();
     this.slamGraphics = scene.add.graphics().setDepth(26);
@@ -94,6 +110,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     scene.add.existing(this);
     scene.physics.add.existing(this);
 
+    this.body.setCollideWorldBounds(true);
     this.body.setSize(36, 74);
     this.body.setOffset(30, 14);
     // Rely exclusively on world gravity (2000) to avoid double gravity
@@ -103,6 +120,31 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
 
   get currentRune() {
     return this.runes[this.currentRuneIndex];
+  }
+
+  getFuryMultiplier() {
+    if (this.furyStreak >= 7) return 2.0;
+    if (this.furyStreak >= 4) return 1.5;
+    if (this.furyStreak >= 2) return 1.25;
+    return 1.0;
+  }
+
+  getPitchMult() {
+    return 1 + Math.min(0.35, this.furyStreak * 0.03);
+  }
+
+  addFury(amount = 1) {
+    this.furyStreak += amount;
+    this.furyTimer = this.furyMaxTime;
+  }
+
+  addScore(basePoints) {
+    this.score += Math.round(basePoints * this.getFuryMultiplier());
+  }
+
+  cancelSwing() {
+    this.isSwinging = false;
+    if (this.swingGraphics) this.swingGraphics.clear();
   }
 
   update(time, delta, input) {
@@ -121,14 +163,14 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     if (this.stormTimer > 0) this.stormTimer -= dt;
     if (this.shieldTimer > 0) this.shieldTimer -= dt;
     if (this.droppingThroughPlank > 0) this.droppingThroughPlank -= dt;
-
-    // Update Shield Aura visual
-    if (this.shieldTimer > 0) {
-      this.shieldAura.setVisible(true);
-      this.shieldAura.setPosition(this.x, this.y);
-      this.shieldAura.setScale(1 + Math.sin(time / 100) * 0.08);
-    } else {
-      this.shieldAura.setVisible(false);
+    if (this.landAnimTimer > 0) this.landAnimTimer -= dt;
+    if (this.catchAnimTimer > 0) this.catchAnimTimer -= dt;
+    if (this.furyTimer > 0) {
+      this.furyTimer -= dt;
+      if (this.furyTimer <= 0) {
+        this.furyStreak = 0;
+        this.furyTimer = 0;
+      }
     }
 
     // Timers
@@ -138,6 +180,25 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
       this.comboResetTimer -= dt;
       if (this.comboResetTimer <= 0) this.comboStep = 0;
     }
+
+    const updateAuras = () => {
+      if (this.shieldTimer > 0) {
+        this.shieldAura.setVisible(true);
+        this.shieldAura.setPosition(this.x, this.y);
+        this.shieldAura.setScale(1 + Math.sin(time / 100) * 0.08);
+      } else {
+        this.shieldAura.setVisible(false);
+      }
+      if (this.isParrying) {
+        this.parryAura.setVisible(true);
+        this.parryAura.setPosition(this.x, this.y);
+        this.parryAura.setScale(1 + Math.sin(time / 60) * 0.12);
+      } else {
+        this.parryAura.setVisible(false);
+      }
+    };
+
+    this.chargeRingGraphics.clear();
 
     // Active Air Dash
     if (this.isDashing) {
@@ -155,29 +216,24 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
           targets: ghost,
           alpha: 0,
           duration: 180,
-          onComplete: () => ghost.destroy()
+          onComplete: () => { if (ghost.active) ghost.destroy(); }
         });
       }
       if (this.dashTimer <= 0) {
         this.isDashing = false;
       }
       this.hammer.update(time, delta);
+      updateAuras();
       return;
     }
 
     // Active Parry Stance
     if (this.isParrying) {
       this.parryTimer -= dt;
-      this.parryAura.setVisible(true);
-      this.parryAura.setPosition(this.x, this.y);
-      this.parryAura.setScale(1 + Math.sin(time / 60) * 0.12);
       this.setVelocityX(this.body.velocity.x * 0.8);
       if (this.parryTimer <= 0) {
         this.isParrying = false;
-        this.parryAura.setVisible(false);
       }
-    } else {
-      this.parryAura.setVisible(false);
     }
 
     // Active Recall Pull (Hammer drags Hero across gaps)
@@ -194,6 +250,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
           this.hammer.catch();
         }
         this.hammer.update(time, delta);
+        updateAuras();
         return;
       }
     }
@@ -210,10 +267,11 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
 
     // Air Dash Trigger (Shift / C / Touch)
     if (input.justDash() && this.dashCooldown <= 0 && !this.isDashing) {
+      this.cancelSwing();
       this.isDashing = true;
       this.dashTimer = 0.18;
       this.dashCooldown = 0.65;
-      this.invulnerableTimer = 0.22;
+      this.invulnerableTimer = Math.max(this.invulnerableTimer, 0.22);
       this.setVelocity(this.facing * 580, 0);
       audio.playSfx('jump');
       this.scene.fx.burst(this.x, this.y, 8, [0x7fd4ff, 0xffffff], 120, 240, 0);
@@ -234,10 +292,12 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
       this.coyoteTime = 0.1;
       this.canDoubleJump = this.hasWingBoots;
       this.isWallSliding = false;
+      this.isFlipping = false;
 
       if (!this.wasOnGround) {
-        // Landing dust puff & squash animation
-        this.scene.fx.dustPuff(this.x, this.y + 24, 5);
+        // Landing dust puff, land anim, & squash animation
+        this.landAnimTimer = 0.16;
+        this.scene.fx.dustPuff(this.x, this.y + 40, 5);
         this.setScale(1.22, 0.82);
         this.scene.tweens.add({
           targets: this,
@@ -279,7 +339,19 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     if (input.isLeft()) moveDir -= 1;
     if (input.isRight()) moveDir += 1;
 
-    // Hammer Surf: Down + Direction while grounded
+    // Check if standing on solid ground vs one-way plank
+    const footTileX = Math.floor(this.x / 40);
+    const footLeftTileX = Math.floor((this.body.left + 4) / 40);
+    const footRightTileX = Math.floor((this.body.right - 4) / 40);
+    const belowTileY = Math.floor((this.body.bottom + 4) / 40);
+    const onSolidTile = !!(this.scene.isSolidTile && (
+      this.scene.isSolidTile(footTileX, belowTileY) ||
+      this.scene.isSolidTile(footLeftTileX, belowTileY) ||
+      this.scene.isSolidTile(footRightTileX, belowTileY)
+    ));
+    const onOneWay = onGround && !onSolidTile;
+
+    // Hammer Surf: Down + Direction while grounded on solid ground (or not pressing jump to drop)
     const isSurfing = onGround && input.isDown() && moveDir !== 0;
     this.isSurfing = isSurfing;
 
@@ -290,7 +362,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     if (isSurfing) {
       // Sparks under hammer surf
       if (Math.random() < 0.5) {
-        this.scene.fx.burst(this.x, this.y + 30, 2, [0xf2c14e, 0x7fd4ff, 0xffffff], 60, 180, 0);
+        this.scene.fx.burst(this.x, this.y + 38, 2, [0xf2c14e, 0x7fd4ff, 0xffffff], 60, 180, 0);
       }
     }
 
@@ -320,13 +392,13 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
       this.jumpBuffer = 0;
       this.isWallSliding = false;
       audio.playSfx('jump');
-      this.scene.fx.dustPuff(this.x + this.wallDir * 16, this.y, 6);
+      this.scene.fx.dustPuff(this.x + this.wallDir * 16, this.y + 16, 6);
     }
-    // Drop through one-way plank (Down + Jump)
-    else if (this.jumpBuffer > 0 && input.isDown() && onGround && !isSurfing) {
+    // Drop through one-way plank (Down + Jump, only on one-way/moving/crumbling platforms)
+    else if (this.jumpBuffer > 0 && input.isDown() && onOneWay) {
       this.droppingThroughPlank = 0.25;
       this.jumpBuffer = 0;
-      this.y += 3;
+      this.y += 4;
     } else if (this.jumpBuffer > 0) {
       // Normal ground jump / coyote jump
       if (this.coyoteTime > 0) {
@@ -334,7 +406,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
         this.coyoteTime = 0;
         this.jumpBuffer = 0;
         audio.playSfx('jump');
-        this.scene.fx.dustPuff(this.x, this.y + 24, 6);
+        this.scene.fx.dustPuff(this.x, this.y + 40, 6);
 
         // Jump stretch
         this.setScale(0.86, 1.18);
@@ -346,12 +418,14 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
           ease: 'Quad.easeOut'
         });
       } else if (this.canDoubleJump) {
-        // Wing boots double jump
+        // Wing boots double jump (wire flip animation)
         this.setVelocityY(-this.jumpForce * 0.9);
         this.canDoubleJump = false;
         this.jumpBuffer = 0;
+        this.isFlipping = true;
+        this.anims.play('hero_anim_flip', true);
         audio.playSfx('jump');
-        this.scene.fx.burst(this.x, this.y + 20, 8, [0xffffff, 0xcfe9ff], 140, 350, 200);
+        this.scene.fx.burst(this.x, this.y + 30, 8, [0xffffff, 0xcfe9ff], 140, 350, 200);
 
         this.setScale(0.86, 1.18);
         this.scene.tweens.add({
@@ -381,12 +455,14 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
         this.performGroundSlamImpact(input.isJumpHeld());
       }
       this.hammer.update(time, delta);
+      updateAuras();
       return;
     }
 
     // Ground Slam Trigger: press ↓ + J in mid-air
     if (!onGround && input.isDown() && input.justSwing()) {
       this.startGroundSlam();
+      updateAuras();
       return;
     }
 
@@ -405,18 +481,34 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     // Thrown Hammer Attack & Charged Throw & Recall Pull Traversal
     if (this.hammer.isHeld() && !this.isSwinging) {
       if (input.isThrowHeld()) {
+        input.consumeThrowJustPressed();
         this.throwChargeTimer += dt;
-        if (this.throwChargeTimer >= 0.6) {
+        if (this.throwChargeTimer >= 0.5) {
           if (!this.hasPlayedChargeCue) {
             audio.playSfx('power');
             this.scene.fx.shake(0.005, 80);
+            this.scene.fx.burst(this.x + this.facing * 14, this.y - 10, 10, [0xf2c14e, 0xffffff], 140, 300, 0);
             this.hasPlayedChargeCue = true;
           }
           // Visual golden/cyan lightning sparks around hero
-          this.scene.fx.burst(this.x + this.facing * 12, this.y - 10, 1, [0xf2c14e, 0x7fd4ff], 40, 160, 0);
+          if (Math.random() < 0.35) {
+            this.scene.fx.burst(this.x + this.facing * 12, this.y - 10, 1, [0xf2c14e, 0x7fd4ff], 40, 160, 0);
+          }
+        }
+        // Live charge ring around Hero
+        if (this.throwChargeTimer > 0.04) {
+          const p = Phaser.Math.Clamp(this.throwChargeTimer / 0.5, 0, 1);
+          const ringColor = p >= 1 ? 0xf2c14e : 0x7fd4ff;
+          this.chargeRingGraphics.lineStyle(2, 0x141a24, 0.55);
+          this.chargeRingGraphics.strokeCircle(this.x, this.y - 6, 28);
+          this.chargeRingGraphics.lineStyle(p >= 1 ? 4 : 3, ringColor, 0.95);
+          this.chargeRingGraphics.beginPath();
+          this.chargeRingGraphics.arc(this.x, this.y - 6, 28, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * p, false);
+          this.chargeRingGraphics.strokePath();
         }
       } else if (this.throwChargeTimer > 0 || input.justThrowReleased()) {
-        const isCharged = this.throwChargeTimer >= 0.6;
+        input.consumeThrowJustPressed();
+        const isCharged = this.throwChargeTimer >= 0.5;
         this.hammer.throw(this.facing, isCharged);
         this.throwChargeTimer = 0;
         this.hasPlayedChargeCue = false;
@@ -424,9 +516,12 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
         this.hammer.throw(this.facing, false);
       }
     } else if (!this.hammer.isHeld()) {
+      this.throwChargeTimer = 0;
+      this.hasPlayedChargeCue = false;
       // Recall pull: holding jump when recalling pulls the hero toward the hammer across gaps!
       if (input.justThrow()) {
         if (input.isJumpHeld()) {
+          this.cancelSwing();
           this.isRecallPullingHero = true;
           this.hammer.turnAround();
           audio.playSfx('power');
@@ -434,6 +529,9 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
           this.hammer.recallPull();
         }
       }
+    } else {
+      this.throwChargeTimer = 0;
+      this.hasPlayedChargeCue = false;
     }
 
     // Update ongoing swing attack
@@ -441,17 +539,25 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
 
     // Update Hammer instance
     this.hammer.update(time, delta);
+    updateAuras();
 
     // Update Sprite Animations
     if (this.hp > 0) {
       if (this.isSwinging) {
         this.anims.play('hero_anim_swing', true);
+      } else if (this.throwChargeTimer >= 0.08) {
+        this.anims.stop();
+        this.setFrame(24); // Windup pullback pose
       } else if (!this.hammer.isHeld() && this.hammer.state === 'thrown_out' && this.hammer.throwTimer < 0.25) {
         this.anims.play('hero_anim_throw', true);
+      } else if (this.catchAnimTimer > 0) {
+        this.anims.play('hero_anim_catch', true);
       } else if (this.invulnerableTimer > 0.8) {
         this.anims.play('hero_anim_hurt', true);
       } else if (!onGround) {
-        if (this.body.velocity.y < -150) {
+        if (this.isFlipping && this.anims.isPlaying && this.anims.currentAnim?.key === 'hero_anim_flip') {
+          // Keep playing double-jump flip
+        } else if (this.body.velocity.y < -150) {
           this.anims.play('hero_anim_jump_up', true);
         } else if (this.body.velocity.y <= 150) {
           this.anims.play('hero_anim_apex', true);
@@ -461,6 +567,8 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
       } else {
         if (Math.abs(this.body.velocity.x) > 25) {
           this.anims.play('hero_anim_run', true);
+        } else if (this.landAnimTimer > 0) {
+          this.anims.play('hero_anim_land', true);
         } else {
           this.anims.play('hero_anim_idle', true);
         }
@@ -526,66 +634,84 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
 
       const hitRect = new Phaser.Geom.Rectangle(hitX, hitY, hitW, hitH);
 
-      // Motion trail arc
-      this.swingGraphics.lineStyle(this.comboStep === 2 ? 8 : 6, trailColor, 0.85);
-      const startAngle = this.facing > 0 ? -Math.PI * 0.45 : -Math.PI * 0.55;
-      const endAngle = this.facing > 0 ? Math.PI * 0.35 : Math.PI * 1.35;
-      this.swingGraphics.beginPath();
-      this.swingGraphics.arc(this.x + this.facing * 14, this.y - (this.comboStep === 1 ? 16 : 4), 38, startAngle, endAngle, this.facing < 0);
-      this.swingGraphics.strokePath();
+      // Motion trail arc (distinct visuals per combo step)
+      const arcX = this.x + this.facing * 14;
+      const arcY = this.y - (this.comboStep === 1 ? 18 : this.comboStep === 2 ? 8 : 4);
+      if (this.comboStep === 1) {
+        // Uppercut Launcher: sweeping upward crescent + inner core
+        const sA = this.facing > 0 ? Math.PI * 0.25 : Math.PI * 0.75;
+        const eA = this.facing > 0 ? -Math.PI * 0.65 : -Math.PI * 0.35;
+        this.swingGraphics.lineStyle(8, trailColor, 0.7);
+        this.swingGraphics.beginPath();
+        this.swingGraphics.arc(arcX, arcY, 44, sA, eA, this.facing > 0);
+        this.swingGraphics.strokePath();
+        this.swingGraphics.lineStyle(3, 0xffffff, 0.9);
+        this.swingGraphics.beginPath();
+        this.swingGraphics.arc(arcX, arcY, 42, sA, eA, this.facing > 0);
+        this.swingGraphics.strokePath();
+      } else if (this.comboStep === 2) {
+        // Overhead Smash: heavy double-ring arc
+        const sA = this.facing > 0 ? -Math.PI * 0.75 : -Math.PI * 0.25;
+        const eA = this.facing > 0 ? Math.PI * 0.45 : Math.PI * 0.55;
+        this.swingGraphics.lineStyle(11, trailColor, 0.85);
+        this.swingGraphics.beginPath();
+        this.swingGraphics.arc(arcX, arcY, 48, sA, eA, this.facing < 0);
+        this.swingGraphics.strokePath();
+        this.swingGraphics.lineStyle(4, 0xf2c14e, 0.95);
+        this.swingGraphics.beginPath();
+        this.swingGraphics.arc(arcX, arcY, 44, sA, eA, this.facing < 0);
+        this.swingGraphics.strokePath();
+      } else {
+        // Combo 0: Horizontal sweep
+        const sA = this.facing > 0 ? -Math.PI * 0.42 : -Math.PI * 0.58;
+        const eA = this.facing > 0 ? Math.PI * 0.35 : Math.PI * 1.35;
+        this.swingGraphics.lineStyle(6, trailColor, 0.85);
+        this.swingGraphics.beginPath();
+        this.swingGraphics.arc(arcX, arcY, 38, sA, eA, this.facing < 0);
+        this.swingGraphics.strokePath();
+      }
 
       // Check hits against enemies
       if (this.scene.enemiesGroup) {
-        this.scene.enemiesGroup.getChildren().forEach(enemy => {
+        [...this.scene.enemiesGroup.getChildren()].forEach(enemy => {
           if (!enemy.isDead && !this.swingHitEnemies.has(enemy)) {
             const enemyBounds = enemy.getBounds();
             if (Phaser.Geom.Intersects.RectangleToRectangle(hitRect, enemyBounds)) {
               this.swingHitEnemies.add(enemy);
 
-              // Combo damage: Hit 1 = 1, Hit 2 (Uppercut) = 1.5, Hit 3 (Smash) = 2.5
-              let baseDamage = this.comboStep === 2 ? 2.5 : (this.comboStep === 1 ? 1.5 : 1);
+              // Combo damage: Hit 1 = 1, Hit 2 (Uppercut) = 1.5, Hit 3 (Smash) = 2.5 + Forge hammerDamage
+              const wasFrozen = enemy.freezeTimer > 0;
+              const isShatter = wasFrozen && (this.comboStep === 2 || rune === 'stone');
+              let baseDamage = (this.comboStep === 2 ? 2.5 : (this.comboStep === 1 ? 1.5 : 1)) + (this.hammerDamageBonus || 0);
               if (isStorm) baseDamage += 1;
+              if (isShatter) baseDamage += 2;
 
+              this.addFury(1);
               enemy.takeDamage(baseDamage, this.x);
+              if (isShatter) {
+                enemy.freezeTimer = 0;
+                this.scene.fx.burst(enemy.x, enemy.y, 16, [0xaef2ff, 0xffffff, 0x7fd4ff], 220, 420, 0);
+                this.scene.fx.showTextPopup?.(enemy.x, enemy.y - 28, 'SHATTER!', '#aef2ff');
+                audio.playSfx('break');
+              }
+              if (!enemy.isDead) {
+                this.applyElementalRune(enemy, this.comboStep === 2);
+              }
               this.addThunderMeter(14);
 
               // Combo juggles
-              if (this.comboStep === 1 && enemy.body && !enemy.isBoss) {
-                // Uppercut launches into air for juggle!
-                enemy.body.setVelocityY(-360);
-              } else if (this.comboStep === 2 && enemy.body && !enemy.isBoss) {
-                // Overhead smash spikes downward
-                enemy.body.setVelocityY(420);
-                this.scene.fx.burst(enemy.x, enemy.y + 20, 10, [trailColor, 0xffffff], 140, 300, 0);
-              }
-
-              // Elemental Rune Effects
-              if (rune === 'storm' || isStorm) {
-                this.scene.triggerChainLightning(enemy);
-              } else if (rune === 'frost') {
-                if (enemy.freeze) {
-                  enemy.freeze(3.5);
-                } else {
-                  enemy.setTint(0xaef2ff);
-                  if (enemy.body) enemy.body.setVelocity(0, 0);
+              if (!enemy.isDead && enemy.body && !enemy.isBoss) {
+                if (this.comboStep === 1) {
+                  enemy.body.setVelocityY(-360);
+                } else if (this.comboStep === 2) {
+                  enemy.body.setVelocityY(420);
+                  this.scene.fx.burst(enemy.x, enemy.y + 20, 10, [trailColor, 0xffffff], 140, 300, 0);
                 }
-                this.scene.fx.burst(enemy.x, enemy.y, 8, [0xaef2ff, 0xffffff], 90, 240, 0);
-              } else if (rune === 'ember') {
-                if (enemy.burn) enemy.burn(3);
-                this.scene.fx.burst(enemy.x, enemy.y, 12, [0xff5500, 0xf2c14e], 160, 320, 0);
-              } else if (rune === 'stone') {
-                // Heavy stone knockback
-                if (enemy.body) {
-                  const kDir = this.facing;
-                  enemy.body.setVelocityX(kDir * 420);
-                  enemy.body.setVelocityY(-140);
-                }
-                this.scene.fx.burst(enemy.x, enemy.y, 10, [0xcca677, 0x8a7256], 150, 280, 0);
               }
 
               this.scene.fx.hitStop(this.comboStep === 2 ? 70 : 45);
               this.scene.fx.shake(this.comboStep === 2 ? 0.012 : 0.007, 140);
-              audio.playSfx('hit');
+              audio.playSfx('hit', { pitchMult: this.getPitchMult() });
             }
           }
         });
@@ -593,7 +719,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
 
       // Check hits against breakable crates
       if (this.scene.cratesGroup) {
-        this.scene.cratesGroup.getChildren().forEach(crate => {
+        [...this.scene.cratesGroup.getChildren()].forEach(crate => {
           if (!crate.broken && !this.swingHitObjects.has(crate)) {
             if (Phaser.Geom.Intersects.RectangleToRectangle(hitRect, crate.getBounds())) {
               this.swingHitObjects.add(crate);
@@ -605,7 +731,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
 
       // Check hits against decorative urns
       if (this.scene.urnsGroup) {
-        this.scene.urnsGroup.getChildren().forEach(urn => {
+        [...this.scene.urnsGroup.getChildren()].forEach(urn => {
           if (!urn.broken && !this.swingHitObjects.has(urn)) {
             if (Phaser.Geom.Intersects.RectangleToRectangle(hitRect, urn.getBounds())) {
               this.swingHitObjects.add(urn);
@@ -617,7 +743,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
 
       // Stone Rune cracks secret blocks on melee contact
       if (rune === 'stone' && this.scene.crackedBlocksGroup) {
-        this.scene.crackedBlocksGroup.getChildren().forEach(block => {
+        [...this.scene.crackedBlocksGroup.getChildren()].forEach(block => {
           if (block.active && Phaser.Geom.Intersects.RectangleToRectangle(hitRect, block.getBounds())) {
             block.smash();
           }
@@ -626,7 +752,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
 
       // Destroy enemy fireballs & smash incoming arrows
       if (this.scene.fireballsGroup) {
-        this.scene.fireballsGroup.getChildren().forEach(fb => {
+        [...this.scene.fireballsGroup.getChildren()].forEach(fb => {
           if (!fb.isDead && Phaser.Geom.Intersects.RectangleToRectangle(hitRect, fb.getBounds())) {
             fb.smash();
           }
@@ -634,7 +760,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
       }
 
       if (this.scene.arrowsGroup) {
-        this.scene.arrowsGroup.getChildren().forEach(arr => {
+        [...this.scene.arrowsGroup.getChildren()].forEach(arr => {
           if (arr.active && Phaser.Geom.Intersects.RectangleToRectangle(hitRect, arr.getBounds())) {
             audio.playSfx('hit');
             this.scene.fx.burst(arr.x, arr.y, 6, [0x7fd4ff, 0xffffff], 90, 220, 0);
@@ -650,16 +776,47 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     }
   }
 
-  takeHit(damage = 1, sourceX = 0) {
+  applyElementalRune(enemy, isHeavyHit = false) {
+    if (!enemy || enemy.isDead) return;
+    const rune = this.currentRune;
+    const isStorm = this.stormTimer > 0;
+
+    if (rune === 'storm' || isStorm) {
+      this.scene.triggerChainLightning(enemy);
+    } else if (rune === 'frost') {
+      if (enemy.freeze) {
+        enemy.freeze(3.5);
+      } else {
+        enemy.setTint(0xaef2ff);
+        if (enemy.body && !enemy.isBoss) enemy.body.setVelocity(0, 0);
+      }
+      this.scene.fx.burst(enemy.x, enemy.y, 8, [0xaef2ff, 0xffffff], 90, 240, 0);
+    } else if (rune === 'ember') {
+      if (enemy.burn) enemy.burn(3);
+      this.scene.fx.burst(enemy.x, enemy.y, 12, [0xff5500, 0xf2c14e], 160, 320, 0);
+    } else if (rune === 'stone') {
+      if (enemy.breakGuard) {
+        enemy.breakGuard(1.5);
+      }
+      if (enemy.body && !enemy.isBoss) {
+        const kDir = Math.sign(enemy.x - this.x) || this.facing;
+        enemy.body.setVelocityX(kDir * 420);
+        enemy.body.setVelocityY(-140);
+      }
+      this.scene.fx.burst(enemy.x, enemy.y, 10, [0xcca677, 0x8a7256], 150, 280, 0);
+    }
+  }
+
+  takeHit(damage = 1, sourceX = 0, allowParry = true) {
     if (this.heroDead) return;
 
     // PARRY DEFLECTION: If in active parry window, completely block and counter!
-    if (this.isParrying && this.parryTimer > 0) {
+    if (allowParry && this.isParrying && this.parryTimer > 0) {
       this.parrySuccess(sourceX);
       return;
     }
 
-    // If shielded with Aegis, immune to damage and deal damage back to attacker!
+    // If shielded with Aegis, immune to damage!
     if (this.shieldTimer > 0) {
       audio.playSfx('hit');
       this.scene.fx.burst(this.x, this.y, 10, [0x9ef0e0, 0xffffff], 180, 300, 0);
@@ -669,6 +826,8 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     if (this.invulnerableTimer > 0 || this.hp <= 0) return;
 
     this.hp -= damage;
+    this.furyStreak = 0;
+    this.furyTimer = 0;
     this.invulnerableTimer = 1.1; // 1.1s invulnerability
     audio.playSfx('hurt');
     triggerHaptic(50);
@@ -689,6 +848,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     this.isParrying = false;
     this.parryAura.setVisible(false);
     this.invulnerableTimer = 0.45; // brief invulnerability
+    this.addFury(3);
 
     audio.playSfx('power');
     this.scene.fx.hitStop(90);
@@ -702,7 +862,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
       scale: 4.5,
       alpha: 0,
       duration: 250,
-      onComplete: () => shock.destroy()
+      onComplete: () => { if (shock.active) shock.destroy(); }
     });
 
     const hud = this.scene.scene.get('HUDScene');
@@ -710,14 +870,14 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
 
     // Stun and damage nearby enemies
     if (this.scene.enemiesGroup) {
-      this.scene.enemiesGroup.getChildren().forEach(enemy => {
+      [...this.scene.enemiesGroup.getChildren()].forEach(enemy => {
         if (!enemy.isDead && Phaser.Math.Distance.Between(this.x, this.y, enemy.x, enemy.y) < 130) {
-          enemy.takeDamage(3, this.x);
-          if (enemy.body) {
+          enemy.takeDamage(3, this.x, true);
+          if (!enemy.isDead && enemy.body && !enemy.isBoss) {
             const kDir = Math.sign(enemy.x - this.x) || this.facing;
             enemy.body.setVelocity(kDir * 320, -180);
           }
-          if (enemy.freeze) enemy.freeze(1.8);
+          if (!enemy.isDead && enemy.freeze) enemy.freeze(1.8);
           this.scene.fx.burst(enemy.x, enemy.y, 10, [0xf2c14e, 0xffffff], 160, 320, 0);
         }
       });
@@ -727,6 +887,8 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
   fallIntoPit() {
     if (this.heroDead) return;
     this.hp -= 1;
+    this.furyStreak = 0;
+    this.furyTimer = 0;
     audio.playSfx('hurt');
     this.scene.fx.shake(0.018, 300);
 
@@ -748,6 +910,8 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     if (this.heroDead) return;
     this.heroDead = true;
     this.hp = 0;
+    this.cancelSwing();
+    this.chargeRingGraphics.clear();
     this.setVelocity(0, 0);
     this.body.setAllowGravity(false);
     this.anims.play('hero_anim_death', true);
@@ -757,6 +921,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
   }
 
   startGroundSlam() {
+    this.cancelSwing();
     this.isSlamming = true;
     this.slamHitEnemies.clear();
     this.setVelocityX(0);
@@ -770,7 +935,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     audio.playSfx('break');
 
     this.scene.fx.shake(0.02, 350);
-    this.scene.fx.burst(this.x, this.y + 20, 24, [0x7fd4ff, 0xf2c14e, 0xffffff], 280, 500, -250);
+    this.scene.fx.burst(this.x, this.y + 36, 24, [0x7fd4ff, 0xf2c14e, 0xffffff], 280, 500, -250);
 
     // Thunder Leap: If jump is held during impact, launch hero high!
     if (isJumpHeld) {
@@ -785,7 +950,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     const shockRect = new Phaser.Geom.Rectangle(this.x - 100, this.y - 10, 200, 50);
 
     // Shockwave ring visual
-    const shockCircle = this.scene.add.circle(this.x, this.y + 16, 12, 0x7fd4ff, 0.6).setDepth(23);
+    const shockCircle = this.scene.add.circle(this.x, this.y + 32, 12, 0x7fd4ff, 0.6).setDepth(23);
     this.scene.tweens.add({
       targets: shockCircle,
       scaleX: 7.5,
@@ -793,16 +958,26 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
       alpha: 0,
       duration: 300,
       ease: 'Quad.easeOut',
-      onComplete: () => shockCircle.destroy()
+      onComplete: () => { if (shockCircle.active) shockCircle.destroy(); }
     });
 
     // Damage enemies in shockwave (bypasses frontal shields!)
     if (this.scene.enemiesGroup) {
-      this.scene.enemiesGroup.getChildren().forEach(enemy => {
+      [...this.scene.enemiesGroup.getChildren()].forEach(enemy => {
         if (!enemy.isDead && !this.slamHitEnemies.has(enemy)) {
           if (Phaser.Geom.Intersects.RectangleToRectangle(shockRect, enemy.getBounds())) {
             this.slamHitEnemies.add(enemy);
-            enemy.takeDamage(3, this.x, true); // true = isSlam
+            const wasFrozen = enemy.freezeTimer > 0;
+            this.addFury(1);
+            enemy.takeDamage(3 + (this.hammerDamageBonus || 0) + (wasFrozen ? 2 : 0), this.x, true); // true = isSlam
+            if (wasFrozen) {
+              enemy.freezeTimer = 0;
+              this.scene.fx.burst(enemy.x, enemy.y, 16, [0xaef2ff, 0xffffff, 0x7fd4ff], 220, 420, 0);
+              this.scene.fx.showTextPopup?.(enemy.x, enemy.y - 28, 'SHATTER!', '#aef2ff');
+            }
+            if (!enemy.isDead) {
+              this.applyElementalRune(enemy, true);
+            }
             this.addThunderMeter(18);
           }
         }
@@ -811,7 +986,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
 
     // Break cracked floors & secret walls
     if (this.scene.crackedBlocksGroup) {
-      this.scene.crackedBlocksGroup.getChildren().forEach(block => {
+      [...this.scene.crackedBlocksGroup.getChildren()].forEach(block => {
         if (block.active && Phaser.Geom.Intersects.RectangleToRectangle(shockRect, block.getBounds())) {
           block.smash();
         }
@@ -820,9 +995,17 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
 
     // Smash nearby crates and urns
     if (this.scene.cratesGroup) {
-      this.scene.cratesGroup.getChildren().forEach(crate => {
+      [...this.scene.cratesGroup.getChildren()].forEach(crate => {
         if (!crate.broken && Phaser.Geom.Intersects.RectangleToRectangle(shockRect, crate.getBounds())) {
           crate.smash(true);
+        }
+      });
+    }
+
+    if (this.scene.urnsGroup) {
+      [...this.scene.urnsGroup.getChildren()].forEach(urn => {
+        if (!urn.broken && Phaser.Geom.Intersects.RectangleToRectangle(shockRect, urn.getBounds())) {
+          urn.smash();
         }
       });
     }
@@ -830,7 +1013,8 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
 
   addThunderMeter(amount) {
     const prev = this.thunderMeter;
-    this.thunderMeter = Phaser.Math.Clamp(this.thunderMeter + amount, 0, 100);
+    const boosted = amount * this.getFuryMultiplier();
+    this.thunderMeter = Phaser.Math.Clamp(this.thunderMeter + boosted, 0, 100);
     if (prev < 100 && this.thunderMeter >= 100) {
       audio.playSfx('power');
       this.scene.fx.flashWhite(this);
@@ -851,22 +1035,25 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     hud?.showToast('⚡ STORMFALL! WRATH OF THE STORM-SMITH!', 1400);
 
     // Slow-motion 0.35x sequence
-    this.scene.physics.world.timeScale = 0.35;
-    this.scene.time.delayedCall(1200, () => {
-      this.scene.physics.world.timeScale = 1.0;
+    const scene = this.scene;
+    scene.physics.world.timeScale = 0.35;
+    scene.time.delayedCall(1200, () => {
+      if (scene?.physics?.world) {
+        scene.physics.world.timeScale = 1.0;
+      }
     });
 
     // Strike all active enemies on the screen!
-    if (this.scene.enemiesGroup) {
-      const cam = this.scene.cameras.main;
+    if (scene.enemiesGroup) {
+      const cam = scene.cameras.main;
       const camView = cam.worldView;
 
-      this.scene.enemiesGroup.getChildren().forEach((enemy, idx) => {
+      [...scene.enemiesGroup.getChildren()].forEach((enemy, idx) => {
         if (!enemy.isDead && Phaser.Geom.Intersects.RectangleToRectangle(camView, enemy.getBounds())) {
-          this.scene.time.delayedCall(idx * 80, () => {
-            if (!enemy.active) return;
+          scene.time.delayedCall(idx * 80, () => {
+            if (!scene || !scene.sys?.isActive() || !enemy.active || enemy.isDead) return;
             // Lightning bolt visual down from sky
-            const bolt = this.scene.add.graphics().setDepth(32);
+            const bolt = scene.add.graphics().setDepth(32);
             bolt.lineStyle(5, 0x7fd4ff, 1.0);
             bolt.beginPath();
             bolt.moveTo(enemy.x + (Math.random() - 0.5) * 30, camView.y);
@@ -877,10 +1064,10 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
             bolt.lineStyle(2, 0xffffff, 1.0);
             bolt.strokePath();
 
-            this.scene.time.delayedCall(180, () => bolt.destroy());
+            scene.time.delayedCall(180, () => { if (bolt.active) bolt.destroy(); });
             audio.playSfx('break');
-            this.scene.fx.burst(enemy.x, enemy.y, 20, [0x7fd4ff, 0xffffff, 0xf2c14e], 250, 500, 0);
-            enemy.takeDamage(8, enemy.x);
+            scene.fx.burst(enemy.x, enemy.y, 20, [0x7fd4ff, 0xffffff, 0xf2c14e], 250, 500, 0);
+            enemy.takeDamage(8, enemy.x, true);
           });
         }
       });
@@ -892,6 +1079,7 @@ export class Hero extends Phaser.Physics.Arcade.Sprite {
     if (this.parryAura) this.parryAura.destroy();
     if (this.swingGraphics) this.swingGraphics.destroy();
     if (this.slamGraphics) this.slamGraphics.destroy();
+    if (this.chargeRingGraphics) this.chargeRingGraphics.destroy();
     if (this.hammer) this.hammer.destroy();
     super.destroy(fromScene);
   }

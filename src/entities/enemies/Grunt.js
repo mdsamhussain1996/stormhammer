@@ -19,12 +19,14 @@ export class Grunt extends Phaser.Physics.Arcade.Sprite {
     this.hurtTimer = 0;
     this.freezeTimer = 0;
     this.burnTimer = 0;
+    this.burnTickAcc = 0;
+    this.baseTint = null;
 
     scene.add.existing(this);
     scene.physics.add.existing(this);
 
-    this.body.setSize(26, 36);
-    this.body.setOffset(11, 8);
+    this.body.setSize(28, 42);
+    this.body.setOffset(18, 16);
     this.setDepth(20);
 
     this.setFlipX(this.facing < 0);
@@ -40,6 +42,7 @@ export class Grunt extends Phaser.Physics.Arcade.Sprite {
   burn(duration = 3.0) {
     if (this.isDead) return;
     this.burnTimer = duration;
+    this.burnTickAcc = 0;
     this.setTint(0xff7722);
   }
 
@@ -47,20 +50,35 @@ export class Grunt extends Phaser.Physics.Arcade.Sprite {
     if (this.isDead) return;
     const dt = delta / 1000;
 
+    if (this.y > (this.scene.worldHeightPx || 560) + 40) {
+      this.isDead = true;
+      this.destroy();
+      return;
+    }
+
     if (this.freezeTimer > 0) {
       this.freezeTimer -= dt;
       this.setVelocity(0, 0);
-      if (this.freezeTimer <= 0) this.clearTint();
+      if (this.freezeTimer <= 0) {
+        if (this.baseTint != null) this.setTint(this.baseTint);
+        else this.clearTint();
+      }
       return;
     }
 
     if (this.burnTimer > 0) {
       this.burnTimer -= dt;
-      if (Math.random() < 0.15) {
-        this.takeDamage(0.3, this.x);
+      this.burnTickAcc += dt;
+      if (this.burnTickAcc >= 0.35) {
+        this.burnTickAcc = 0;
+        this.takeDamage(0.4, this.x);
+        if (this.isDead || !this.active || !this.scene) return;
         this.scene.fx.burst(this.x, this.y, 2, [0xff5500, 0xf2c14e], 40, 120, 0);
       }
-      if (this.burnTimer <= 0) this.clearTint();
+      if (this.burnTimer <= 0 && this.active) {
+        if (this.baseTint != null) this.setTint(this.baseTint);
+        else this.clearTint();
+      }
     }
 
     if (this.hurtTimer > 0) {
@@ -136,7 +154,9 @@ export class Grunt extends Phaser.Physics.Arcade.Sprite {
     this.isDead = true;
     if (this.scene.hero) {
       this.scene.hero.kills += 1;
-      this.scene.hero.score += 60;
+      this.scene.hero.addFury?.(2);
+      if (this.scene.hero.addScore) this.scene.hero.addScore(60);
+      else this.scene.hero.score += 60;
     }
 
     const gruntColor = this.theme === 'fortress' ? 0xb8543c : this.theme === 'castle' ? 0xcdc5ae : 0x647f3c;

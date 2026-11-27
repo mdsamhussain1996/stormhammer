@@ -19,6 +19,9 @@ export class LevelClearScene extends Phaser.Scene {
     this.hasWingBoots = !!data.hasWingBoots;
     this.hp = data.hp;
     this.stats = data.stats || { foundKey: false, allSecrets: false, died: false };
+    this.clearTime = data.clearTime || 0;
+    this.isNewBestTime = !!data.isNewBestTime;
+    this._transitioning = false;
   }
 
   create() {
@@ -54,6 +57,17 @@ export class LevelClearScene extends Phaser.Scene {
       fontSize: '52px',
       color: '#ece6d6'
     }).setOrigin(0.5);
+
+    // Clear time display + NEW BEST badge
+    if (this.clearTime > 0) {
+      const timeLabel = this.isNewBestTime ? `TIME: ${this.clearTime}s  ★ NEW BEST!` : `TIME: ${this.clearTime}s`;
+      this.add.text(W / 2, H / 2 - 52, timeLabel, {
+        fontFamily: "'Alegreya Sans SC', sans-serif",
+        fontSize: '14px',
+        color: this.isNewBestTime ? '#f2c14e' : '#7fd4ff',
+        fontStyle: 'bold'
+      }).setOrigin(0.5);
+    }
 
     // Stat Boxes
     const statsY = H / 2 - 10;
@@ -138,8 +152,9 @@ export class LevelClearScene extends Phaser.Scene {
       fontStyle: 'bold'
     }).setOrigin(0.5);
 
-    const hit = this.add.rectangle(W / 2, btnY, btnW, btnH).setInteractive({ useHandCursor: true });
-    hit.on('pointerdown', () => {
+    const proceed = () => {
+      if (this._transitioning) return;
+      this._transitioning = true;
       if (isFinalRealm) {
         this.scene.start('VictoryScene', {
           coins: this.coins,
@@ -157,9 +172,12 @@ export class LevelClearScene extends Phaser.Scene {
           stats: this.stats
         });
       }
-    });
+    };
 
-    this.input.keyboard.on('keydown-ENTER', () => hit.emit('pointerdown'));
-    this.input.keyboard.on('keydown-SPACE', () => hit.emit('pointerdown'));
+    const hit = this.add.rectangle(W / 2, btnY, btnW, btnH).setInteractive({ useHandCursor: true });
+    hit.on('pointerdown', proceed);
+
+    this.input.keyboard.once('keydown-ENTER', proceed);
+    this.input.keyboard.once('keydown-SPACE', proceed);
   }
 }

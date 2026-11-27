@@ -19,22 +19,72 @@ export class Caster extends Phaser.Physics.Arcade.Sprite {
     this.state = 'idle'; // 'idle', 'charging'
     this.chargeTimer = 0;
     this.hurtTimer = 0;
+    this.freezeTimer = 0;
+    this.burnTimer = 0;
+    this.burnTickAcc = 0;
+    this.baseTint = null;
 
     scene.add.existing(this);
     scene.physics.add.existing(this);
 
-    this.body.setSize(26, 42);
-    this.body.setOffset(11, 10);
+    this.body.setSize(30, 50);
+    this.body.setOffset(17, 20);
     this.body.setImmovable(true);
     this.setDepth(20);
 
     // Glowing charging orb
-    this.chargeOrb = scene.add.circle(0, 0, 7, 0xff9a3d, 0.85).setVisible(false).setDepth(21);
+    const orbColor = theme === 'frost' ? 0x7fd4ff : (theme === 'storm' ? 0xa877ff : 0xff9a3d);
+    this.chargeOrb = scene.add.circle(0, 0, 7, orbColor, 0.85).setVisible(false).setDepth(21);
+  }
+
+  freeze(duration = 3.5) {
+    if (this.isDead) return;
+    this.freezeTimer = duration;
+    this.state = 'idle';
+    this.chargeOrb.setVisible(false);
+    this.setTint(0xaef2ff);
+  }
+
+  burn(duration = 3.0) {
+    if (this.isDead) return;
+    this.burnTimer = duration;
+    this.burnTickAcc = 0;
+    this.setTint(0xff7722);
   }
 
   update(time, delta, hero) {
     if (this.isDead) return;
     const dt = delta / 1000;
+
+    if (this.y > (this.scene.worldHeightPx || 560) + 40) {
+      this.isDead = true;
+      this.destroy();
+      return;
+    }
+
+    if (this.freezeTimer > 0) {
+      this.freezeTimer -= dt;
+      if (this.freezeTimer <= 0) {
+        if (this.baseTint != null) this.setTint(this.baseTint);
+        else this.clearTint();
+      }
+      return;
+    }
+
+    if (this.burnTimer > 0) {
+      this.burnTimer -= dt;
+      this.burnTickAcc += dt;
+      if (this.burnTickAcc >= 0.4) {
+        this.burnTickAcc = 0;
+        this.takeDamage(0.4, this.x);
+        if (this.isDead || !this.active || !this.scene) return;
+        this.scene.fx.burst(this.x, this.y, 2, [0xff5500, 0xf2c14e], 40, 120, 0);
+      }
+      if (this.burnTimer <= 0 && this.active) {
+        if (this.baseTint != null) this.setTint(this.baseTint);
+        else this.clearTint();
+      }
+    }
 
     const dx = hero.x - this.x;
     const dy = hero.y - this.y;
@@ -74,7 +124,7 @@ export class Caster extends Phaser.Physics.Arcade.Sprite {
       if (this.chargeTimer <= 0) {
         this.fire(hero);
         this.state = 'idle';
-        this.chargeCooldown = 2.5 + Math.random() * 0.8;
+        this.castCooldown = 2.5 + Math.random() * 0.8;
         this.chargeOrb.setVisible(false);
       }
     }
@@ -112,10 +162,17 @@ export class Caster extends Phaser.Physics.Arcade.Sprite {
 
     if (this.scene.hero) {
       this.scene.hero.kills += 1;
-      this.scene.hero.score += 120;
+      this.scene.hero.addFury?.(2);
+      if (this.scene.hero.addScore) this.scene.hero.addScore(120);
+      else this.scene.hero.score += 120;
     }
 
-    const robeColor = this.theme === 'fortress' ? 0x5a1f2a : 0x2c3e5a;
+    const robeColor = {
+      fortress: 0x5a1f2a,
+      castle: 0x2c3e5a,
+      frost: 0x2a5e82,
+      storm: 0x4c2c80
+    }[this.theme] || 0x2c3e5a;
     this.scene.fx.burst(this.x, this.y, 18, [robeColor, 0xffa040, 0xffffff], 200, 600, 500);
 
     if (Math.random() < 0.45) {
